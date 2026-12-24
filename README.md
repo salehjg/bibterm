@@ -5,7 +5,7 @@ Everything is built from source and needs nothing but the C library at run time.
 
 **Status:** early. It identifies PDFs, searches their text, works on one machine, over ssh and offline, has backups, and
 answers questions from your library with a local language model. See the [progress report](docs/plan-base/PROGRESS.md)
-and the [design](docs/plan-base/PLAN.md).
+and the [design](docs/plan-base/PLAN.md). To write your own frontend, see [the protocol](docs/protocol.md).
 
 ## Install
 

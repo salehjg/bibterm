@@ -26,6 +26,8 @@ static std::string free_name(const json& item, const std::string& name) {
 
 json Engine::new_version(const std::string& file, const std::string& hash, const json& parents) {
     if (!files_.has(hash)) throw Error("not_found", "upload the content first");
+    if (!parents.is_array() || !std::ranges::all_of(parents, [](auto& id) { return id.is_string(); }))
+        throw Error("invalid", "the parents must be a list of version IDs");
     // The ID follows from the content and its origin, so repeating a request changes nothing.
     return {{"id", sha256(file + parents.dump() + hash).substr(0, 16)},
             {"hash", hash},

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <set>
+#include <thread>
 
 #include "engine/engine.hpp"
 
@@ -13,7 +14,12 @@ using namespace bt;
 // A new data folder on the build disk (not in RAM, so that flushing is real), removed afterwards.
 struct Folder {
     fs::path path = fs::current_path() / ("test-" + new_id());
-    ~Folder() { fs::remove_all(path); }
+    ~Folder() {
+        // An engine may have left a process that still reads documents here.
+        std::error_code error;
+        for (int i = 0; i < 100 && (fs::remove_all(path, error), error); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
     operator const fs::path&() const { return path; }
 };
 

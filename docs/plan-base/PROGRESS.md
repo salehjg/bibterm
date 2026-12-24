@@ -18,7 +18,34 @@ with a local LLM, and takes over libraries from Zotero and Papis.
 | M5 | Backup, restore, check, prune | Done |
 | M6 | Search by meaning, questions, summaries, tags | Done |
 | M7 | Migration from Zotero and Papis | Done |
-| M8 | GUI | Not started, planned separately |
+| M8 | GUI | Not started, planned separately. The protocol is ready for it |
+
+## Ready for a graphical interface: what was checked
+
+| Check | Result |
+|---|---|
+| A test client that plays a graphical interface | It uses all 48 methods, and nothing it needs is missing |
+| The same calls again, about 850 times, each with one wrong value | The engine answers each one, and the data stays sound |
+| [The description of the protocol](../protocol.md) | A test fails if it lacks a method. Its example program runs as printed |
+| All tests on a computer without internet | They pass |
+| The real server over an artificially slow line: 0.3 s for a round trip, 1 Mbit/s | Everything works. A command takes about 3.5 s, almost all of it for ssh to connect, which `ControlMaster` avoids. Adding a 400 KB PDF takes 8 s |
+| 24 connections, 15 of them cut at a random point of an upload | Nothing confirmed was lost, no partial file stayed, and repeating the command worked each time |
+| All tests, 15 times in a row under load | No failure |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
+
+This found two mistakes, both fixed:
+
+- The engine stored the origin of a file version in the wrong form if a client sent it so. It now refuses that.
+  bibterm's own commands always sent the right form.
+- The limit of 20 minutes for one answer of a language model had no effect, so a server that never stops sending was
+  never cut off. The sanitizer build had reported the cause since M6, and I had overlooked it. Now any such report makes
+  the test fail.
+
+It also showed that one test of M5 proved nothing: it was meant to kill a backup, but killed only the shell around it.
+It is corrected, and 40 real kills confirmed what the report had claimed.
+
+The tests of M7 did not compile on Debian 12, although this report said they did when M7 was committed. bibterm itself was not
+affected. It is corrected here.
 
 ## M7: what was checked
 
@@ -26,14 +53,14 @@ The libraries were made with the real programs, Zotero 11.0 and Papis 0.16.1.
 
 | Check | Result |
 |---|---|
-| A Zotero library with nested collections, a group, 11 item types, notes, highlights, linked and missing files, related items and trash | 14 of 14 items, 11 of 11 places in collections, 14 of 14 creators, all tags, notes and files. A separate script looked for each value of Zotero's database in bibterm and found all |
+| A Zotero library with nested collections, a group, 10 item types, notes, highlights, linked and missing files, related items and trash | 14 of 14 items, 11 of 11 places in collections, 14 of 14 creators, all tags, notes and files. A separate script looked for each value of Zotero's database in bibterm and found all; `arXiv:2101.00001` is now stored as prefix and number, as in BibTeX |
 | A Zotero library with 3,000 items, 1,500 notes and 150 collections | All 325,490 values are there. 8 s on one machine, 17 s to the real server over ssh |
 | Zotero's own files before and after | The same, byte for byte |
 | Zotero is open, or its last changes are not yet in its main file | They are taken over, too |
 | A Papis library with folders, notes and several files | Everything is there |
 | Interrupted halfway, and repeated | It goes on where it stopped, and nothing is there twice |
 | A citation key that is already used here | The item gets another key, and the user is told |
-| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass. The sanitizer reported one mistake that was noticed only later, see above |
 
 ## M6: what was checked
 
@@ -47,7 +74,7 @@ The libraries were made with the real programs, Zotero 11.0 and Papis 0.16.1.
 | The key | Only its path is stored. It is in no file of the data folder |
 | Titles found by the model, for 84 papers that the rules could not identify | 1 more identified, none wrong |
 | 200,000 passages, about 5,000 papers | Found in 0.1 to 0.5 s |
-| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass. The sanitizer reported one mistake that was noticed only later, see above |
 
 These tests also showed that whole paragraphs were sometimes looked up as titles, which took the services ten seconds
 each, and that searches came faster than Crossref allows. Both are fixed, and no identification changed.
@@ -61,7 +88,7 @@ each, and that searches came faster than Crossref allows. Both are fixed, and no
 | Restore into a library that is in use | Refused, nothing changed |
 | Damaged and missing files | Found by `check`, brought back by `check --repair-from` |
 | Damage in the library during a backup, or in the backup itself | Reported. Good copies are never replaced, a damaged snapshot is not restored, `--verify` repairs damaged copies |
-| The backup is killed at five different moments | Never listed as a snapshot, and the next backup completes it |
+| The backup is killed at 40 random moments, 38 of them while it copied files | Never listed as a snapshot, and the next backup completes it |
 | Four clients add items while three backups run | No writer is disturbed. Each snapshot restores to a library that passes all checks |
 | A restore is stopped halfway | The library is still empty and sound, and the restore can be repeated |
 | Targets inside the data folder, also through a link, around it, or with other files in them | Refused, nothing is left behind |
@@ -244,18 +271,16 @@ through doi.org, Open Library and Crossref.
 
 ## Not tested yet
 
-- A slow or unstable network. The real server is close and fast.
 - Power loss. The tests stop programs, not the computer.
 - Building on ARM. macOS and Windows come later.
 - Real scans, with dirt and crooked pages. The test scans were clean pictures of pages.
-- The local LLM as a lookup step, and calling your llama-server from an engine.
 - The last lookup rule, about books and chapters, on books it has not seen.
 
 ## Waiting for you
 
-Nothing.
+What kind of graphical interface you want. See the next step.
 
 ## Next step
 
-M8 is the graphical interface, which has its own plan. Before it starts, a test client uses every method of the
-protocol, to show that a frontend needs nothing else.
+M8 is the graphical interface, which gets its own plan. It starts with your decision what it should be: a desktop
+program, a page in the browser, or a full-screen program in the terminal.

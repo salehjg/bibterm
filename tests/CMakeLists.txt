@@ -1,4 +1,5 @@
-add_executable(unit_tests unit.cpp documents.cpp assistant.cpp migrate.cpp)
+add_executable(unit_tests unit.cpp documents.cpp assistant.cpp migrate.cpp protocol.cpp)
+target_compile_definitions(unit_tests PRIVATE BIBTERM_SOURCE="${PROJECT_SOURCE_DIR}")
 add_executable(fake_ai fake_ai.cpp)
 target_link_libraries(unit_tests PRIVATE bibterm_engine_lib bibterm_client doctest httplib)
 target_link_libraries(fake_ai PRIVATE bibterm_base httplib)

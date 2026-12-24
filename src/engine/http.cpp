@@ -70,11 +70,12 @@ Response http_post(const std::string& url, const Headers& headers, const std::st
     std::string path;
     httplib::Client client = client_for(url, path);
     client.set_read_timeout(600);  // a model may have to be loaded, and then it thinks
-    client.set_max_timeout(std::chrono::minutes(20));
+    client.set_max_timeout(longest_answer);
     Response out;
     int status = 0;
     httplib::Request request;
     request.method = "POST";
+    request.start_time_ = std::chrono::steady_clock::now();  // without it, the limit has no effect
     request.path = path;
     request.headers = with_defaults(headers);
     request.set_header("Content-Type", "application/json");

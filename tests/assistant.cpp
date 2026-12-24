@@ -204,6 +204,16 @@ TEST_CASE("a language model may fail in many ways") {
     const int sent = server.pieces;
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
     CHECK(server.pieces <= sent + 2);  // the model does not go on working for nobody
+    const auto usual = std::exchange(longest_answer, std::chrono::milliseconds(500));
+    const auto start = std::chrono::steady_clock::now();
+    CHECK(contains(error_of([&] {
+                       chat("endless", [&](std::string_view) {
+                           return std::chrono::steady_clock::now() - start < std::chrono::seconds(10);
+                       });
+                   }),
+                   "does not answer"));
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    longest_answer = usual;
     server.answer = "<think>What? {\"a\": 1}</think>\n\nThis.";
     CHECK(chat("fake") == "This.");
 

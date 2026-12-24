@@ -206,7 +206,7 @@ TEST_CASE("a Zotero library is taken over completely") {
     Folder target;
     Engine(target).create("item", {{"citekey", "smith2020"}, {"fields", {{"title", "Mine"}}}});
     auto migrate = [&](size_t until) {
-        Client client({{"data", target.path}});
+        Client client(json{{"data", target.path.string()}});
         return take_over(client, m, [&](size_t done, size_t) {
             if (done == until) throw Error("unreachable", "lost");
         });
@@ -227,7 +227,7 @@ TEST_CASE("a Zotero library is taken over completely") {
 
     Folder other;
     Engine(other).create("item", {{"citekey", "smith2020"}, {"fields", {{"title", "Mine"}}}});
-    Client client({{"data", other.path}});
+    Client client(json{{"data", other.path.string()}});
     result = take_over(client, m, [](size_t, size_t) {});
     CHECK(result["remarks"].dump().find("smith2020: the citation key is now") != std::string::npos);
     CHECK(result["files"] == 4);

@@ -455,9 +455,10 @@ TEST_CASE("versions of a file") {
     }
     CHECK(code_of([&] {
               commit(laptop, "x", {a});
-              laptop.commit_file("k", "nope", store(laptop, "x"), {a});
+              laptop.commit_file("k", "nope", store(laptop, "x"), json::array({a}));
           }) == "not_found");
-    CHECK(code_of([&] { laptop.commit_file("k", "file1", sha256("not uploaded"), {a}); }) == "not_found");
+    CHECK(code_of([&] { laptop.commit_file("k", "file1", sha256("not uploaded"), json::array({a})); }) ==
+          "not_found");
     CHECK(code_of([&] { laptop.edit_file("k", "file1", {{"name", "../x"}}); }) == "invalid");
     CHECK(laptop.edit_file("k", "file1", {{"name", "new.md"}})["files"][0]["name"] == "new.md");
     CHECK(laptop.edit_file("k", "file1", {{"remove", true}})["files"].size() <
@@ -1024,9 +1025,9 @@ TEST_CASE("pruning removes old versions, but not what a conflict needs") {
         json::array({{{"hash", hash("a1")}, {"name", "a"}}, {{"hash", hash("b1")}, {"name", "b"}}}))["id"];
     auto file = [&](int i) { return e.get("item", id)["files"][i]; };
     const json a1 = file(0)["versions"][0]["id"], b1 = file(1)["versions"][0]["id"];
-    e.commit_file(id, file(0)["id"], hash("a2"), {a1});
-    e.commit_file(id, file(1)["id"], hash("b2"), {b1});
-    e.commit_file(id, file(1)["id"], hash("b3"), {b1});  // a conflict
+    e.commit_file(id, file(0)["id"], hash("a2"), json::array({a1}));
+    e.commit_file(id, file(1)["id"], hash("b2"), json::array({b1}));
+    e.commit_file(id, file(1)["id"], hash("b3"), json::array({b1}));  // a conflict
     const std::string unused = hash("nobody refers to this");
 
     CHECK(e.prune(false)["versions"].size() == 1);
@@ -1043,7 +1044,7 @@ TEST_CASE("pruning removes old versions, but not what a conflict needs") {
     CHECK(e.files().has(sha256("b1")));
     CHECK(e.check(false)["problems"].empty());
     // A device that still has the removed version uploads its changes: they become a version of their own.
-    e.commit_file(id, file(0)["id"], hash("a3"), {a1});
+    e.commit_file(id, file(0)["id"], hash("a3"), json::array({a1}));
     CHECK(current_versions(file(0)).size() == 2);
 }
 

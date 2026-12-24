@@ -1,6 +1,7 @@
 #pragma once
 // Requests to web services.
 
+#include <chrono>
 #include <functional>
 #include <map>
 
@@ -25,6 +26,7 @@ using Post = std::function<Response(const std::string& url, const Headers& heade
                                     const Receiver& on_data)>;
 Response http_post(const std::string& url, const Headers& headers, const std::string& body,
                    const Receiver& on_data);
+inline std::chrono::milliseconds longest_answer = std::chrono::minutes(20);  // a test shortens this
 
 std::string url_encoded(const std::string& text);
 

@@ -22,7 +22,7 @@ class FakeAi {
                 data.push_back({{"index", data.size()}, {"embedding", vector(text)}});
             }
             std::reverse(data.begin(), data.end());  // the order is not promised, the index counts
-            if (body["model"] == "wrong") data.erase(data.begin());
+            if (body.value("model", "") == "wrong") data.erase(data.begin());
             out.set_content(json{{"data", data}}.dump(), "application/json");
         });
         server_.Post("/v1/chat/completions", [this](const httplib::Request& r, httplib::Response& out) {

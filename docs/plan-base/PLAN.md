@@ -329,7 +329,9 @@ can do, a GUI can do too.
   ends when it is done. What waits follows from the data itself, so nothing is lost if it is stopped. It can
   also be run from cron.
 - **A GUI need not be C++.** The working copies and upload queue are a small client library for C++
-  frontends. Others can use the documented protocol directly.
+  frontends. Others can use the protocol directly. [protocol.md](../protocol.md) describes every method, with a
+  complete small client in Python.
+- **A frontend with a mistake cannot damage the data.** The engine checks what it is given and answers with an error.
 
 Citations in thousands of journal styles need a separate style processor. That is left for later;
 BibTeX and CSL-JSON cover LaTeX, Typst and Pandoc.
@@ -753,7 +755,7 @@ Each one ends in something usable, and its check must pass before the next begin
 | M5 | Backup, restore, check, prune | Restore under another path and user, compare every record and hash, and confirm the old path appears nowhere; damage files and repair them |
 | M6 | Search by meaning, questions, summaries, tags | The search test above; a fake API for errors and timeouts, then your real server; answers cite real pages |
 | M7 | Migration from Zotero and Papis | Item, collection, note and file counts match the source |
-| M8 | GUI | Planned separately. Before it starts, a test client uses every method in section 6 |
+| M8 | GUI | Planned separately. Before it started, a test client used every method in section 6 |
 
 ## 15. Your requirements and where they are covered
 

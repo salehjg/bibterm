@@ -125,16 +125,20 @@ has "$out" "damaged"
 step "an interrupted backup never looks complete"
 head -c 40000000 /dev/urandom > big
 anna bibterm attach nofile big > /dev/null
-for delay in 0.01 0.03 0.05 0.08 0.12; do
-    anna bibterm backup usb/interrupted > /dev/null 2>&1 &
+interrupted=0
+for delay in 0.01 0.02 0.03 0.05 0.08 0.12; do
+    HOME=$work/home/anna bibterm backup usb/interrupted > /dev/null 2>&1 &  # not anna(), or only a shell is killed
     sleep $delay
     kill -9 $! 2> /dev/null || true
-    wait $! 2> /dev/null || true
+    code=0
+    wait $! 2> /dev/null || code=$?
+    [ $code != 137 ] || interrupted=$((interrupted + 1))
     if [ -d usb/interrupted/snapshots ] && [ "$(snapshots usb/interrupted)" != 0 ]; then
         HOME=$work/srv/after$delay bibterm restore usb/interrupted > /dev/null
         has "$(HOME=$work/srv/after$delay bibterm check)" "all good"
     fi
 done
+[ $interrupted -gt 0 ] || fail "nothing was interrupted"
 anna bibterm backup usb/interrupted > /dev/null
 [ -z "$(find usb/interrupted -name '*.part-*' -o -name '.?*')" ] || fail "leftovers"
 [ "$(contents "$old")" = "$(contents usb/interrupted)" ] || fail "other contents"
