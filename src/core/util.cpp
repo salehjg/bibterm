@@ -79,16 +79,29 @@ std::string text(const json& value) { return value.dump(-1, ' ', false, json::er
 FileLock::FileLock(const fs::path& path, Mode mode)
     : fd_(open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600)) {
     if (fd_ < 0) fail_errno("cannot open " + path.string());
-    while (flock(fd_, mode == shared ? LOCK_SH : mode == exclusive ? LOCK_EX : LOCK_EX | LOCK_NB) != 0) {
+    const int operation = mode == shared ? LOCK_SH : mode == exclusive ? LOCK_EX : LOCK_EX | LOCK_NB;
+    for (int tries = 0; flock(fd_, operation) != 0;) {
         if (errno == EINTR) continue;
         const bool busy = errno == EWOULDBLOCK;
+        if (busy && ++tries < 20) {  // a client that has just finished may still be closing it
+            usleep(50000);
+            continue;
+        }
         close(fd_);
-        if (busy) throw Error("conflict", "the data folder is in use; close all clients first");
+        if (busy)
+            throw Error("conflict", path.string() + " is in use; stop the other bibterm programs first");
         fail_errno("cannot lock " + path.string());
     }
 }
 
 FileLock::~FileLock() { close(fd_); }
+
+fs::path user_folder(const char* variable, const char* fallback) {
+    const char *value = std::getenv(variable), *home = std::getenv("HOME");
+    if (value && *value == '/') return fs::path(value) / "bibterm";
+    if (!home || !*home) throw Error("failed", "HOME is not set");
+    return fs::path(home) / fallback / "bibterm";
+}
 
 std::string read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);

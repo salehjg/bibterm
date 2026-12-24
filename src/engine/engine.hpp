@@ -28,6 +28,10 @@ class Engine {
     json history(const std::string& kind, const std::string& ref);
     json undo(const std::string& kind, const std::string& ref);  // of the last change
 
+    // What any client changed after this sequence number, oldest first and without the contents.
+    json changes(int64_t after);
+    int64_t last_change() { return db_.last_change(); }
+
     json search(const std::string& query, const std::string& sort, int limit, int offset);
     json count(const std::string& query, const std::string& by);
     // Finds a collection by its path, such as "HPC/GPU", and creates what is missing if asked to.

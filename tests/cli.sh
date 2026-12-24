@@ -1,13 +1,22 @@
 #!/bin/sh
-# Uses the real programs the way a person would. Argument: the folder with both programs.
+# Uses the real programs the way a person would.
+# Arguments: the folder with both programs, and how to connect: local, ssh or socket.
 set -eu
-PATH=$1:$PATH
-work=$(mktemp -d "$PWD/cli-test-XXXXXX")
-trap 'rm -rf "$work"' EXIT
+here=$(cd "$(dirname "$0")" && pwd)
+bin=$1
+mode=${2:-local}
+PATH=$bin:$PATH
+work=$(mktemp -d "$PWD/cli-XXXXXX")
+trap 'stop_sshd; [ -z "${helpers:-}" ] || kill $helpers; rm -rf "$work"' EXIT
+. "$here/sshd.sh"
 cd "$work"
 export HOME="$work/home" LC_ALL=C.UTF-8
 unset XDG_CONFIG_HOME XDG_DATA_HOME BIBTERM_DATA
 mkdir home
+
+server_home=$HOME
+[ $mode = local ] || server_home=$work/server
+server() { HOME=$server_home "$@"; }  # what a person does while logged in there
 
 step() { echo "- $1"; current=$1; }
 fail() { echo "FAILED: $current: $1"; exit 1; }
@@ -21,8 +30,26 @@ bibterm --version > /dev/null
 [ ! -e home/.local ] || fail "something was created"
 
 step "choose a data folder"
-bibterm-engine init --data "$work/my data" > /dev/null
+server bibterm-engine init --data "$work/my data" > /dev/null
 [ -f "my data/bibterm.db" ] || fail "no database"
+
+if [ $mode != local ]; then
+    step "connect through $mode"
+    mkdir -p server/.local/bin
+    ln -s "$bin/bibterm-engine" server/.local/bin/  # not in PATH there, as on many servers
+    start_sshd "$work/ssh" "$server_home"
+    if [ $mode = ssh ]; then
+        has "$(bibterm connect testhost)" "Connected to testhost"
+    else
+        HOME=$server_home bibterm-engine --listen "$work/server.sock" &
+        helpers=$!
+        "$real_ssh" -F "$ssh_dir/config" -T -oRemoteCommand=none -oClearAllForwardings=no -N \
+            -L "$work/client.sock:$work/server.sock" testhost 2> /dev/null &
+        helpers="$helpers $!"
+        for wait in 1 2 3 4 5 6 7 8 9 10; do [ -S client.sock ] && [ -S server.sock ] || sleep 0.2; done
+        has "$(bibterm connect --socket client.sock)" "Connected to"
+    fi
+fi
 has "$(bibterm check)" "all good"
 
 step "import BibTeX"
@@ -108,8 +135,12 @@ grep -q '@inproceedings{muller99' export.bib || fail "entry is missing"
 grep -qF 'Study \& more' export.bib || fail "not escaped"
 
 step "several clients at once"
-for i in 1 2 3 4 5 6 7 8; do bibterm tag waskom2021 "parallel-$i" > /dev/null & done
-wait
+clients=
+for i in 1 2 3 4 5 6 7 8; do
+    bibterm tag waskom2021 "parallel-$i" > /dev/null &
+    clients="$clients $!"
+done
+wait $clients
 [ "$(bibterm count tag tag:parallel-1 | grep -c parallel-)" = 8 ] || fail "a tag was lost"
 
 step "move the data folder and use it there"
@@ -117,8 +148,8 @@ mv "my data" "moved elsewhere"
 refused bibterm ls
 has "$out" "there is no bibterm data in"
 [ ! -e "my data" ] || fail "an empty data folder was created"
-refused bibterm-engine init --data "$work"
-bibterm-engine init --data "$work/moved elsewhere" > /dev/null
+refused server bibterm-engine init --data "$work"
+server bibterm-engine init --data "$work/moved elsewhere" > /dev/null
 bibterm get doe2024my refs.bib -o copy.bib > /dev/null
 cmp refs.bib copy.bib || fail "content differs"
 
@@ -132,7 +163,7 @@ before=$(bibterm --json ls)
 rm "moved elsewhere/bibterm.db"
 refused bibterm ls
 has "$out" "rebuild"
-bibterm-engine rebuild > /dev/null
+server bibterm-engine rebuild > /dev/null
 [ "$before" = "$(bibterm --json ls)" ] || fail "something is different after the rebuild"
 has "$(bibterm check)" "all good"
 

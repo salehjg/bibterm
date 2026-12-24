@@ -1,5 +1,6 @@
 #include "rpc/channel.hpp"
 
+#include <poll.h>
 #include <unistd.h>
 
 #include <cerrno>
@@ -17,8 +18,8 @@ void Channel::await_greeting() {
         seen += c;
         if (seen.ends_with(kGreeting)) return;
     }
-    if (seen.empty()) throw Error("failed", "the engine did not start");
-    throw Error("failed", "this is not a bibterm engine; it said: " + seen.substr(0, 500));
+    if (seen.empty()) throw Error("unreachable", "the engine did not start");
+    throw Error("unreachable", "this is not a bibterm engine; it said: " + seen.substr(0, 500));
 }
 
 void Channel::send_frame(char kind, std::string_view data) {
@@ -49,16 +50,21 @@ bool Channel::read_exactly(char* data, size_t size) {
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) fail_errno("connection lost");
         if (n == 0 && done == 0) return false;
-        if (n == 0) throw Error("failed", "connection lost");
+        if (n == 0) throw Error("unreachable", "connection lost");
         done += static_cast<size_t>(n);
     }
     return true;
 }
 
+bool Channel::readable(int milliseconds) const {
+    pollfd input{in_, POLLIN, 0};
+    return poll(&input, 1, milliseconds) > 0;
+}
+
 std::string Channel::read_frame(char kind, bool* closed) {
     unsigned char head[5];
     if (!read_exactly(reinterpret_cast<char*>(head), sizeof head)) {
-        if (!closed) throw Error("failed", "connection lost");
+        if (!closed) throw Error("unreachable", "connection lost");
         *closed = true;
         return "";
     }
@@ -66,7 +72,7 @@ std::string Channel::read_frame(char kind, bool* closed) {
     if (head[0] != static_cast<unsigned char>(kind) || size > kMaxFrame)
         throw Error("failed", "the connection sent something unexpected");
     std::string data(size, '\0');
-    if (size > 0 && !read_exactly(data.data(), size)) throw Error("failed", "connection lost");
+    if (size > 0 && !read_exactly(data.data(), size)) throw Error("unreachable", "connection lost");
     return data;
 }
 

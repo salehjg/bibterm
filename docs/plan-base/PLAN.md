@@ -69,9 +69,11 @@ There are two main programs:
 
 1. **Same machine:** the client starts `bibterm-engine --stdio` as a child process.
 2. **Over ssh (default for remote):** the client runs `ssh HOST bibterm-engine --stdio`. This is how
-   git and rsync work. The engine exits with the client, so there is no daemon to maintain.
+   git and rsync work. The engine exits with the client, so there is no daemon to maintain. It is also
+   found in `~/.local/bin`, which is often missing from `PATH` for such commands. Settings for
+   interactive use, such as port forwardings, are switched off for these connections.
 3. **Forwarded socket (optional):** `bibterm-engine --listen PATH` serves a Unix socket that only
-   your user can open. You forward it with `ssh -L local.sock:remote.sock HOST`. This suits a GUI
+   your user can open, and starts an engine process for each client. You forward it with `ssh -L local.sock:remote.sock HOST`. This suits a GUI
    that stays connected.
 
 All three carry the same bytes. Each connection gets its own engine process, so correctness comes
@@ -292,7 +294,8 @@ files are streamed and not loaded into memory.
 
 The engine first sends a short marker, and the client skips anything before it. Text printed by a
 remote shell's startup files therefore cannot corrupt the stream. A `hello` call then checks the
-protocol version, lists what this engine can do, and gives the device name used in file versions.
+protocol version, lists the methods of this engine, and gives the device name used in the history. If the
+data folder cannot be opened, the client gets the reason as the answer.
 
 **Rule: a frontend only displays things and passes on what the user does.** Search, import, conflict
 rules, BibTeX and AI all live in the engine. The CLI uses only this public protocol, so whatever it
@@ -315,7 +318,7 @@ can do, a GUI can do too.
 | Maintenance | `snapshot.get`, `snapshot.restore`, `check`, `reindex`, `prune` |
 
 - **Live updates** use the change sequence from section 4. A client asks for changes after the last
-  number it saw, and the call waits until there are some.
+  number it saw, and the call waits until there are some. Another request ends the wait early.
 - **Long jobs do not block.** A GUI opens a second connection for them. Unfinished work is recorded, so
   it resumes with the next connection. `bibterm-engine work` can also be run from cron.
 - **A GUI need not be C++.** The working copies and upload queue are a small client library for C++
@@ -594,7 +597,7 @@ descriptors, so one `Channel` class covers them.
 ## 12. CLI
 
 ```
-bibterm connect HOST | --local | --socket PATH
+bibterm connect HOST | --local | --socket PATH    --data DIR
 bibterm add FILE|DOI|ARXIV|ISBN|BIB     --type --to COLLECTION --tag
 bibterm search QUERY                    --sort --json
 bibterm show | set | tag | rm ITEM
@@ -611,8 +614,11 @@ bibterm backup | restore DIR
 bibterm check                           --repair | --repair-from BACKUP
 bibterm prune | reindex | export
 
+bibterm watch
+
 bibterm-engine init --data DIR
 bibterm-engine rebuild
+bibterm-engine --listen PATH
 ```
 
 `ITEM` is a citation key or the start of an ID. `--json` gives output for scripts.
@@ -627,7 +633,8 @@ cmake -B build && cmake --build build && cmake --install build --prefix ~/.local
   first use. To choose its location, run `bibterm-engine init --data DIR` first.
 - **Server and laptops:** install the engine on the server, choose its data folder with `init`, and
   install the CLI on each laptop. Then run `bibterm connect HOST` once per laptop. Each command
-  opens a new ssh connection, so turning on `ControlMaster` in your ssh config makes them faster.
+  opens a new ssh connection, so turning on `ControlMaster` in your ssh config makes them faster: 28 ms
+  instead of 161 ms on a local test server.
 
 ## 14. Milestones
 

@@ -18,7 +18,7 @@ target_include_directories(bibterm_options INTERFACE src)
 # The programs should need nothing but the C library at run time.
 target_link_options(bibterm_options INTERFACE -static-libstdc++ -static-libgcc)
 
-add_library(bibterm_base STATIC src/core/util.cpp src/rpc/channel.cpp)
+add_library(bibterm_base STATIC src/core/util.cpp src/rpc/channel.cpp src/rpc/socket.cpp)
 target_link_libraries(bibterm_base PUBLIC bibterm_options json PRIVATE mbedcrypto)
 
 add_library(bibterm_engine_lib STATIC

@@ -3,9 +3,9 @@
 A bibliography and file manager. An engine keeps your items, PDFs and notes; frontends only talk to it.
 Everything is built from source and needs nothing but the C library at run time.
 
-**Status:** early. It works on one machine. Remote use over ssh, PDF recognition, backup and AI search are
-planned; see [docs/plan-base/PROGRESS.md](docs/plan-base/PROGRESS.md) and the
-[design](docs/plan-base/PLAN.md). Until backup exists, keep the originals of what you add.
+**Status:** early. It works on one machine and over ssh. PDF recognition, backup and AI search are planned;
+see the [progress report](docs/plan-base/PROGRESS.md) and the [design](docs/plan-base/PLAN.md). Until backup
+exists, keep the originals of what you add.
 
 ## Install
 
@@ -14,12 +14,36 @@ You need Linux, a C and C++20 compiler, CMake 3.24 or newer, and internet access
 ```
 cmake -B build
 cmake --build build -j4
-ctest --test-dir build -j4
+ctest --test-dir build -j8
 cmake --install build --prefix ~/.local
 ```
 
 To choose where your data is kept, run `bibterm-engine init --data DIR` first. Otherwise it goes to
 `~/.local/share/bibterm`. You can move the folder at any time and run `init` with the new place.
+
+## Several devices, one server
+
+Install bibterm on the server too, and choose its data folder there with `bibterm-engine init --data DIR`.
+Then, on each device:
+
+```
+bibterm connect HOST
+```
+
+`HOST` is whatever works with `ssh HOST`. bibterm opens no port, runs no service and has no passwords of its
+own; ssh does all of that. `bibterm connect --local` goes back to this machine.
+
+Commands are much faster if ssh keeps one connection open. In `~/.ssh/config`:
+
+```
+Host HOST
+  ControlMaster auto
+  ControlPersist 10m
+  ControlPath ~/.ssh/%C
+```
+
+Programs that stay connected can use a forwarded socket instead: run `bibterm-engine --listen PATH` on the
+server, forward it with `ssh -N -L LOCALPATH:PATH HOST`, and use `bibterm connect --socket LOCALPATH`.
 
 ## Use
 

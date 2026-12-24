@@ -9,12 +9,88 @@
 #include <csignal>
 #include <fstream>
 
+#include "rpc/socket.hpp"
+
 extern char** environ;
 
 namespace bt {
 
-Client::Client(const std::vector<std::string>& command) {
+static fs::path connection_file() { return user_folder("XDG_CONFIG_HOME", ".config") / "client.json"; }
+
+json saved_connection() {
+    return fs::exists(connection_file()) ? json::parse(read_file(connection_file())) : json::object();
+}
+
+void save_connection(const json& connection) {
+    fs::create_directories(connection_file().parent_path());
+    write_file(connection_file(), connection.dump(2) + "\n");
+}
+
+// The engine installed next to this program, or else the one in PATH.
+static std::string local_engine() {
+    std::error_code error;
+    const fs::path here = fs::read_symlink("/proc/self/exe", error).parent_path() / "bibterm-engine";
+    return !error && fs::exists(here) ? here.string() : "bibterm-engine";
+}
+
+static std::string device_name() {
+    char name[256] = "";
+    gethostname(name, sizeof name - 1);
+    return name;
+}
+
+static std::vector<std::string> engine_command(const json& connection) {
+    std::vector<std::string> arguments{"--stdio"};
+    if (connection.contains("data")) arguments.insert(arguments.end(), {"--data", connection["data"]});
+    if (!connection.contains("ssh")) {
+        arguments.insert(arguments.begin(), local_engine());
+        return arguments;
+    }
+    // Any shell may run this on the other side, and its PATH often lacks ~/.local/bin.
+    std::string remote =
+        "exec sh -c 'PATH=\"$HOME/.local/bin:$PATH\"; exec bibterm-engine \"$@\"' bibterm-engine";
+    for (auto& argument : arguments) {
+        remote += " '";
+        for (char c : argument) remote += c == '\'' ? std::string("'\\''") : std::string(1, c);
+        remote += "'";
+    }
+    // The options undo settings for interactive use that would get in the way.
+    return {"ssh", "-T", "-oRemoteCommand=none", "-oClearAllForwardings=yes", "--", connection["ssh"],
+            remote};
+}
+
+Client::Client(const json& connection) {
     std::signal(SIGPIPE, SIG_IGN);
+    if (connection.contains("socket")) {
+        if (connection.contains("data"))
+            throw Error("invalid", "the engine behind the socket has already chosen its data folder");
+        in_ = connect_socket(connection["socket"].get<std::string>());
+        out_ = fcntl(in_, F_DUPFD_CLOEXEC, 0);
+    } else {
+        start(engine_command(connection));
+    }
+    channel_.emplace(in_, out_);
+    try {
+        channel_->await_greeting();
+        about_ = call("hello", {{"device", device_name()}});
+        if (about_.at("protocol") != 1)
+            throw Error("failed", "the engine speaks another protocol version; update both programs");
+    } catch (const Error& e) {
+        const int status = stop();
+        if (e.code != "unreachable" || !connection.contains("ssh")) throw;
+        const std::string host = connection["ssh"];
+        throw Error("unreachable", status == 255   ? "ssh cannot connect to " + host
+                                   : status == 127 ? "bibterm-engine is not installed on " + host
+                                                   : "no answer from bibterm-engine on " + host);
+    } catch (...) {
+        stop();
+        throw;
+    }
+}
+
+Client::~Client() { stop(); }
+
+void Client::start(const std::vector<std::string>& command) {
     int to[2], from[2];
     if (pipe2(to, O_CLOEXEC) != 0) fail_errno("pipe");
     if (pipe2(from, O_CLOEXEC) != 0) fail_errno("pipe");
@@ -32,34 +108,24 @@ Client::Client(const std::vector<std::string>& command) {
     out_ = to[1];
     in_ = from[0];
     if (result != 0) {
-        close(in_);
-        close(out_);
+        process_ = -1;
+        stop();
         errno = result;
         fail_errno("cannot start " + command[0]);
     }
-    channel_.emplace(in_, out_);
-    try {
-        channel_->await_greeting();
-        const json hello = call("hello", {{"device", device_name()}});
-        if (hello.at("protocol") != 1)
-            throw Error("failed", "the engine speaks another protocol version; update both programs");
-    } catch (...) {
-        close(in_);
-        close(out_);
-        waitpid(process_, nullptr, 0);
-        throw;
-    }
 }
 
-Client::~Client() {
+int Client::stop() {
     close(out_);  // the engine finishes when its input ends
     close(in_);
-    waitpid(process_, nullptr, 0);
+    int status = 0;
+    if (process_ > 0) waitpid(process_, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
 json Client::answer() {
     auto message = channel_->receive();
-    if (!message) throw Error("failed", "the engine closed the connection");
+    if (!message) throw Error("unreachable", "the engine closed the connection");
     if (message->contains("error")) {
         const json& error = message->at("error");
         const json data = error.value("data", json::object());
@@ -102,18 +168,6 @@ void Client::download(const std::string& hash, const fs::path& target) {
         throw Error("damaged", "this file is damaged on the server; run: bibterm check");
     }
     fs::rename(temporary, target);
-}
-
-std::string local_engine() {
-    std::error_code error;
-    const fs::path here = fs::read_symlink("/proc/self/exe", error).parent_path() / "bibterm-engine";
-    return !error && fs::exists(here) ? here.string() : "bibterm-engine";
-}
-
-std::string device_name() {
-    char name[256] = "";
-    gethostname(name, sizeof name - 1);
-    return name;
 }
 
 }  // namespace bt

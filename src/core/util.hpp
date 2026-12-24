@@ -13,7 +13,8 @@ namespace bt {
 using json = nlohmann::json;
 namespace fs = std::filesystem;
 
-// An error a client can act on. `code` is one of: not_found, invalid, conflict, damaged, failed.
+// An error a client can act on. `code` is one of: not_found, invalid, conflict, damaged,
+// unreachable (no connection to the engine) and failed.
 struct Error : std::runtime_error {
     std::string code;
     json data;
@@ -45,7 +46,7 @@ std::string text(const json&);   // compact JSON; replaces invalid UTF-8 instead
 // Holds a lock on a file until destroyed. Works between processes.
 class FileLock {
   public:
-    enum Mode { exclusive, shared, exclusive_now };  // exclusive_now throws instead of waiting
+    enum Mode { exclusive, shared, exclusive_soon };  // exclusive_soon gives up after a second
     explicit FileLock(const fs::path& path, Mode mode = exclusive);
     ~FileLock();
     FileLock(const FileLock&) = delete;
@@ -54,6 +55,9 @@ class FileLock {
   private:
     int fd_;
 };
+
+// $variable/bibterm if that is set, else ~/fallback/bibterm.
+fs::path user_folder(const char* variable, const char* fallback);
 
 std::string read_file(const fs::path& path);
 void write_all(int fd, std::string_view data);

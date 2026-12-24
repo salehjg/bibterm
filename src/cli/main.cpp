@@ -19,9 +19,9 @@ bool as_json = false;
 
 Client& engine() {  // started on first use, so that --help needs none
     static std::unique_ptr<Client> client = [] {
-        Strings command{local_engine(), "--stdio"};
-        if (!data_option.empty()) command.insert(command.end(), {"--data", data_option});
-        return std::make_unique<Client>(command);
+        json connection = saved_connection();
+        if (!data_option.empty()) connection["data"] = data_option;
+        return std::make_unique<Client>(connection);
     }();
     return *client;
 }
@@ -271,6 +271,39 @@ CLI::App* record_commands(CLI::App& app, const std::string& command, const std::
     return group;
 }
 
+struct ConnectOptions {
+    std::string host, socket;
+    bool local = false;
+};
+
+void connect(const ConnectOptions& o) {
+    const int choices = !o.host.empty() + !o.socket.empty() + o.local;
+    if (choices > 1) throw Error("invalid", "choose one of HOST, --socket and --local");
+    json connection = choices ? json::object() : saved_connection();
+    if (!o.host.empty()) connection["ssh"] = o.host;
+    if (!o.socket.empty()) connection["socket"] = fs::absolute(o.socket).string();
+    if (!data_option.empty()) connection["data"] = data_option;
+    const Client client(connection);  // only a connection that works is saved
+    if (choices) save_connection(connection);
+    std::cout << "Connected to " << plain(connection.value("ssh", connection.value("socket", "this machine")))
+              << ", bibterm-engine " << plain(client.about()["version"]) << "\n";
+}
+
+[[noreturn]] void watch() {
+    json seen = engine().call("changes.wait", {{"timeout", 0}});
+    for (;;) {
+        for (auto& c : seen["changes"]) {
+            const std::string name = plain(c.value("name", c["id"]));
+            if (as_json)
+                std::cout << text(c) << std::endl;
+            else
+                std::cout << plain(c["time"]) << "  " << plain(c["device"]) << "  " << plain(c["kind"]) << " "
+                          << name << (c.contains("name") ? "" : " removed") << std::endl;
+        }
+        seen = engine().call("changes.wait", {{"after", seen["last"]}, {"timeout", 3600}});
+    }
+}
+
 void create_named(const std::string& kind, const std::string& id, json record) {
     if (!id.empty()) record["id"] = id;
     const json saved = engine().call("record.create", {{"kind", kind}, {"record", record}});
@@ -298,8 +331,16 @@ int main(int argc, char** argv) {
     std::string item, name, other, target;
     Strings values, removed;
 
+    ConnectOptions connecting;
+    auto* c =
+        app.add_subcommand("connect", "Choose the engine to use; without arguments, test the connection");
+    c->add_option("host", connecting.host, "Another machine, as in: ssh HOST");
+    c->add_option("--socket", connecting.socket, "A Unix socket, such as one forwarded with ssh -L");
+    c->add_flag("--local", connecting.local, "This machine");
+    c->callback([&] { connect(connecting); });
+
     AddOptions adding;
-    auto* c = app.add_subcommand("add", "Add files, .bib files or an item given as NAME=VALUE...");
+    c = app.add_subcommand("add", "Add files, .bib files or an item given as NAME=VALUE...");
     c->add_option("sources", adding.sources, "Files, or fields such as title=\"...\"")->required();
     c->add_option("--type", adding.type, "Item type; see: bibterm type ls");
     c->add_option("--lib", adding.library, "Library");
@@ -511,6 +552,7 @@ int main(int argc, char** argv) {
                                                  : std::to_string(result["problems"].size()) + " problems")
                   << "\n";
     });
+    app.add_subcommand("watch", "Show what any client changes, as it happens")->callback(watch);
     app.add_subcommand("reindex", "Rebuild the search index")->callback([&] { engine().call("reindex"); });
 
     // A word such as -tag:read belongs to the query. The space keeps it from being taken for an option.

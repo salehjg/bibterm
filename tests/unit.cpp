@@ -6,7 +6,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -782,10 +784,14 @@ TEST_CASE("the protocol copes with noise, unknown methods and unread files") {
     const pid_t child = in_child([&] {
         close(to[1]);
         close(from[0]);
-        Engine e(folder);
         write_all(from[1], "Welcome to the server!\n");  // what a remote shell might print
         Channel channel(to[0], from[1]);
-        serve(e, channel);
+        int attempts = 0;
+        std::optional<Engine> e;
+        serve(channel, [&]() -> Engine& {
+            if (++attempts == 1) throw Error("not_found", "not mounted yet");
+            return e ? *e : e.emplace(folder);
+        });
     });
     close(to[0]);
     close(from[1]);
@@ -795,10 +801,31 @@ TEST_CASE("the protocol copes with noise, unknown methods and unread files") {
         channel.send({{"id", 1}, {"method", method}, {"params", params}});
         return *channel.receive();
     };
+    CHECK(ask("hello", json::object())["error"]["message"] == "not mounted yet");  // the client is told why
     CHECK(ask("hello", {{"device", "test"}})["result"]["protocol"] == 1);
     CHECK(ask("nonsense", json::object())["error"]["data"]["code"] == "invalid");
     CHECK(ask("record.get", json::object())["error"]["data"]["code"] == "invalid");
     CHECK(ask("record.get", {{"kind", 5}, {"id", "x"}})["error"]["data"]["code"] == "invalid");
+
+    // Waiting for changes: by another client, until the time is over, and until the next request.
+    Engine other(folder);
+    const auto seconds = [start = std::chrono::steady_clock::now()] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    };
+    const json last = ask("changes.wait", {{"timeout", 0}})["result"]["last"];
+    channel.send({{"id", 7}, {"method", "changes.wait"}, {"params", {{"after", last}, {"timeout", 30}}}});
+    usleep(300000);
+    make(other, "News", {{"citekey", "news"}});
+    const json news = (*channel.receive())["result"];
+    CHECK(news["changes"].size() == 1);
+    CHECK(news["changes"][0]["name"] == "news");
+    CHECK(news["last"] == last.get<int64_t>() + 1);
+    CHECK(ask("changes.wait", {{"after", news["last"]}, {"timeout", 0}})["result"]["changes"].empty());
+    channel.send({{"id", 8}, {"method", "changes.wait"}, {"params", {{"timeout", 30}}}});
+    channel.send({{"id", 9}, {"method", "record.list"}, {"params", {{"kind", "library"}}}});
+    CHECK((*channel.receive())["id"] == 8);
+    CHECK((*channel.receive())["result"].size() == 1);
+    CHECK(seconds() < 10);
 
     const std::string big(3000000, 'b');  // several frames
     std::istringstream unread(big), body(big);

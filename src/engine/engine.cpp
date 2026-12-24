@@ -64,7 +64,7 @@ Engine::Engine(const fs::path& data)
 json Engine::rebuild(const fs::path& data) {
     if (!Journal::exists(data / "journal"))
         throw Error("not_found", "there is no journal in " + data.string());
-    FileLock lock(data / "lock", FileLock::exclusive_now);
+    FileLock lock(data / "lock", FileLock::exclusive_soon);
     if (fs::exists(data / "bibterm.db")) try {
             Database old(data / "bibterm.db");
             Journal(data / "journal", old).catch_up();  // it may still have something the journal lacks
@@ -351,6 +351,17 @@ json Engine::history(const std::string& kind, const std::string& ref) {
     for (auto& c : changes)
         out.push_back(
             {{"seq", c.seq}, {"time", c.time}, {"device", c.device}, {"record", json::parse(c.record)}});
+    return out;
+}
+
+json Engine::changes(int64_t after) {
+    json out = json::array();
+    for (auto& c : db_.changes(after, 1000)) {
+        const json record = json::parse(c.record);
+        out.push_back(
+            {{"seq", c.seq}, {"time", c.time}, {"device", c.device}, {"kind", c.kind}, {"id", c.id}});
+        if (record.is_object()) out.back()["name"] = record.value("citekey", record.value("name", c.id));
+    }
     return out;
 }
 

@@ -25,6 +25,9 @@ class Channel {
     void send(json message, std::istream& body, uint64_t size);
     std::optional<json> receive();  // nothing when the other side has closed
 
+    // True as soon as something can be received or the other side has closed.
+    bool readable(int milliseconds) const;
+
     // The binary part of the last received message, in pieces. What is not read is skipped by receive().
     uint64_t body_size() const { return body_; }
     void read_body(const std::function<void(std::string_view)>& piece);

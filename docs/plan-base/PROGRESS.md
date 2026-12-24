@@ -2,8 +2,8 @@
 
 Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
 
-**Status: M1 is done.** bibterm works on one machine: items, files, collections, search, BibTeX and repair.
-Next is M2, remote use over ssh.
+**Status: M1 and M2 are done.** bibterm works on one machine and from other machines over ssh. Next is M3:
+notes, file versions, conflicts and working offline.
 
 ## Milestones
 
@@ -11,7 +11,7 @@ Next is M2, remote use over ssh.
 |---|---|---|
 | M0 | Research and design document | Done |
 | M1 | Build and local core: database, files, journal, types, collections, search, BibTeX, CLI | Done |
-| M2 | Remote use over ssh and the forwarded socket | Not started |
+| M2 | Remote use over ssh and the forwarded socket | Done, tested against an ssh server on this laptop |
 | M3 | Versions, conflicts, notes, working copies, offline queue | Not started |
 | M4 | PDF reading and metadata lookup | Not started |
 | M5 | Backup, restore, check, prune | Not started |
@@ -19,9 +19,40 @@ Next is M2, remote use over ssh.
 | M7 | Migration from Zotero and Papis | Not started |
 | M8 | GUI | Not started, planned separately |
 
+## M2: what was checked
+
+The tests start an ssh server of their own, reachable only from this machine, with its own keys and home
+folder. It prints a welcome text at each login, as many servers do.
+
+| Check | Result |
+|---|---|
+| The whole CLI test from M1, through ssh and through a forwarded socket | Passes both ways |
+| 6 clients at once while their engines are killed | Three systems, 109 engines killed, 425 confirmed items, none lost |
+| The connection breaks during an upload | The client says so, the server discards the partial file, nothing needs repair |
+| A 40 MB file there and back | Identical |
+| Login shells on the server | sh, bash, dash, zsh, fish, ksh and tcsh |
+| A data folder with a space, a quote and a `$` in its name | Works through all of these shells |
+| ssh settings for interactive use: terminal, own command, port forwarding | Do not disturb it |
+| A shared ssh connection (`ControlMaster`) | Works |
+| Live updates | One client sees what another changes |
+| The socket | Only your user can open it. A second engine on it is refused, and a leftover from a crash is replaced |
+| bibterm missing on the server, server unreachable, data folder missing | A clear message each, and a connection that fails is not saved |
+| Clean Debian 13 and 12, all tests of M1 and M2 | Pass, with OpenSSH of each system |
+| Memory and undefined-behaviour checkers | All tests pass, nothing reported |
+
+Time per command against the local ssh server:
+
+| Connection | Time |
+|---|---|
+| Same machine, or a forwarded socket | 6 ms |
+| ssh with a shared connection | 28 ms |
+| ssh | 161 ms |
+
+A real network adds its own delay to these.
+
 ## M1: what was checked
 
-`ctest --test-dir build -j4` runs all of this in 4 seconds, except the first and the last three rows.
+`ctest --test-dir build -j8` runs all of this and M2 in 15 seconds, except the first and the last three rows.
 
 | Check | Result |
 |---|---|
@@ -103,6 +134,7 @@ through doi.org, Open Library and Crossref.
 
 ## Not tested yet
 
+- A second real machine, and a slow or unstable network. The ssh server in the tests runs on this laptop.
 - Power loss. The tests stop programs, not the computer.
 - Building on ARM. macOS and Windows come later.
 - Books with ISBNs, and text recognition for scanned pages.
@@ -116,4 +148,4 @@ Nothing.
 
 ## Next step
 
-M2: `bibterm connect HOST`, the same tests through a real ssh connection, and the forwarded socket.
+M3: notes, several versions of a file, conflicts, working copies and the offline queue.

@@ -9,8 +9,9 @@ namespace bt {
 
 class Client {
   public:
-    // Starts `command` and talks to it over its standard input and output.
-    explicit Client(const std::vector<std::string>& command);
+    // `connection` says where the engine is: {} for this machine, {"ssh": "HOST"} or {"socket": "PATH"}.
+    // "data" can name a data folder on that machine; otherwise the engine there decides.
+    explicit Client(const json& connection);
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
@@ -18,17 +19,22 @@ class Client {
     json call(const std::string& method, const json& params = json::object());
     std::string upload(const fs::path& file);                        // returns the hash
     void download(const std::string& hash, const fs::path& target);  // checks the content
+    const json& about() const { return about_; }                     // what the engine said about itself
 
   private:
+    void start(const std::vector<std::string>& command);
+    int stop();  // returns the exit status of the process, if there was one
     json answer();
+
     int64_t next_id_ = 0;
     pid_t process_ = -1;
     int in_ = -1, out_ = -1;
     std::optional<Channel> channel_;
+    json about_;
 };
 
-// The engine installed next to this program, or else the one in PATH.
-std::string local_engine();
-std::string device_name();
+// The connection this machine uses, chosen with `bibterm connect`.
+json saved_connection();
+void save_connection(const json& connection);
 
 }  // namespace bt

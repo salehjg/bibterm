@@ -1,5 +1,6 @@
 #include "engine/server.hpp"
 
+#include <chrono>
 #include <fstream>
 #include <map>
 
@@ -16,9 +17,18 @@ struct Request {
     std::string str(const char* name, const char* fallback) const { return params.value(name, fallback); }
 };
 
-json hello(Request& r) {
-    r.engine.device = r.str("device", "unknown");
-    return {{"protocol", 1}, {"version", BIBTERM_VERSION}};
+// Waits until any client changes something. Another request, or the end of the connection, ends the wait
+// early.
+json wait_for_changes(Request& r) {
+    using Clock = std::chrono::steady_clock;
+    const auto end = Clock::now() + std::chrono::seconds(r.params.value("timeout", 60));
+    int64_t last = r.params.value("after", r.engine.last_change());
+    for (;;) {
+        const json changes = r.engine.changes(last);
+        if (!changes.empty()) last = changes.back()["seq"];
+        if (!changes.empty() || Clock::now() >= end || r.channel.readable(250))
+            return {{"last", last}, {"changes", changes}};
+    }
 }
 
 json put_blob(Request& r) {
@@ -36,7 +46,14 @@ json get_blob(Request& r) {
 
 using Handler = json (*)(Request&);
 const std::map<std::string, Handler> kMethods{
-    {"hello", hello},
+    {"hello",
+     [](Request& r) {
+         r.engine.device = r.str("device", "unknown");
+         json methods = json::array();
+         for (auto& [name, handler] : kMethods) methods.push_back(name);
+         return json{{"protocol", 1}, {"version", BIBTERM_VERSION}, {"methods", methods}};
+     }},
+    {"changes.wait", wait_for_changes},
     {"record.get", [](Request& r) { return r.engine.get(r.str("kind"), r.str("id")); }},
     {"record.list", [](Request& r) { return r.engine.list(r.str("kind")); }},
     {"record.create",
@@ -81,7 +98,7 @@ const std::map<std::string, Handler> kMethods{
 
 }  // namespace
 
-void serve(Engine& engine, Channel& channel) {
+void serve(Channel& channel, const std::function<Engine&()>& engine) {
     channel.greet();
     while (auto message = channel.receive()) {
         json answer{{"jsonrpc", "2.0"}, {"id", message->value("id", json())}};
@@ -96,7 +113,7 @@ void serve(Engine& engine, Channel& channel) {
             const json params = message->value("params", json::object());
             auto handler = kMethods.find(method);
             if (handler == kMethods.end()) throw Error("invalid", "unknown method: " + method);
-            Request request{engine, channel, params};
+            Request request{engine(), channel, params};
             answer["result"] = handler->second(request);
             body = request.body;
         } catch (const Error& e) {
