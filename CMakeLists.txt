@@ -21,23 +21,29 @@ target_link_options(bibterm_options INTERFACE -static-libstdc++ -static-libgcc)
 add_library(bibterm_base STATIC src/core/util.cpp src/core/versions.cpp src/rpc/channel.cpp src/rpc/socket.cpp)
 target_link_libraries(bibterm_base PUBLIC bibterm_options json PRIVATE mbedcrypto)
 
-add_library(bibterm_engine_lib STATIC
+add_library(bibterm_core STATIC
     src/core/sqlite.cpp src/core/database.cpp src/core/file_store.cpp src/core/journal.cpp
     src/core/search_index.cpp src/core/passages.cpp src/core/query.cpp src/core/bibtex.cpp src/core/csl.cpp
-    src/core/fold.cpp src/core/process.cpp src/core/document_text.cpp src/core/documents.cpp
+    src/core/fold.cpp src/core/process.cpp src/core/document_text.cpp src/core/documents.cpp)
+target_link_libraries(bibterm_core PUBLIC bibterm_base sqlite)
+target_precompile_headers(bibterm_core PRIVATE <nlohmann/json.hpp>)  # only to compile faster
+
+add_library(bibterm_engine_lib STATIC
     src/engine/defaults.cpp src/engine/engine.cpp src/engine/files.cpp src/engine/import.cpp
     src/engine/http.cpp src/engine/lookup.cpp src/engine/ai.cpp src/engine/assistant.cpp
     src/engine/backup.cpp src/engine/check.cpp src/engine/server.cpp)
-target_link_libraries(bibterm_engine_lib PUBLIC bibterm_base sqlite PRIVATE httplib)
+target_link_libraries(bibterm_engine_lib PUBLIC bibterm_core PRIVATE httplib)
+target_precompile_headers(bibterm_engine_lib REUSE_FROM bibterm_core)
 set_source_files_properties(src/engine/http.cpp PROPERTIES COMPILE_DEFINITIONS
     "BIBTERM_CERTIFICATES=\"${cacert_SOURCE_DIR}/cacert-2026-12-03.pem\"")
-target_precompile_headers(bibterm_engine_lib PRIVATE <nlohmann/json.hpp>)  # only to compile faster
 
 add_executable(bibterm-pdf src/pdf/main.cpp)
 target_link_libraries(bibterm-pdf PRIVATE bibterm_options json mupdf)
 
-add_library(bibterm_client STATIC src/client/backup.cpp src/client/client.cpp src/client/workspace.cpp)
-target_link_libraries(bibterm_client PUBLIC bibterm_base)
+add_library(bibterm_client STATIC
+    src/client/client.cpp src/client/workspace.cpp src/client/backup.cpp
+    src/client/migrate.cpp src/client/zotero.cpp src/client/papis.cpp)
+target_link_libraries(bibterm_client PUBLIC bibterm_core PRIVATE fkyaml)
 
 add_executable(bibterm-engine src/engine/main.cpp)
 target_link_libraries(bibterm-engine PRIVATE bibterm_engine_lib cli11)

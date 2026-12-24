@@ -2,9 +2,9 @@
 
 Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
 
-**Status: M1 to M6 are done.** bibterm reads and identifies PDFs, works on one machine, over ssh and offline, has
-backup, restore and repair, and answers questions from your library with a local LLM. Next is M7: taking over
-libraries from Zotero and Papis.
+**Status: M1 to M7 are done**, which is everything planned before a graphical interface. bibterm reads and identifies
+PDFs, works on one machine, over ssh and offline, has backup, restore and repair, answers questions from your library
+with a local LLM, and takes over libraries from Zotero and Papis.
 
 ## Milestones
 
@@ -17,8 +17,23 @@ libraries from Zotero and Papis.
 | M4 | PDF reading and metadata lookup | Done |
 | M5 | Backup, restore, check, prune | Done |
 | M6 | Search by meaning, questions, summaries, tags | Done |
-| M7 | Migration from Zotero and Papis | Not started |
+| M7 | Migration from Zotero and Papis | Done |
 | M8 | GUI | Not started, planned separately |
+
+## M7: what was checked
+
+The libraries were made with the real programs, Zotero 11.0 and Papis 0.16.1.
+
+| Check | Result |
+|---|---|
+| A Zotero library with nested collections, a group, 11 item types, notes, highlights, linked and missing files, related items and trash | 14 of 14 items, 11 of 11 places in collections, 14 of 14 creators, all tags, notes and files. A separate script looked for each value of Zotero's database in bibterm and found all |
+| A Zotero library with 3,000 items, 1,500 notes and 150 collections | All 325,490 values are there. 8 s on one machine, 17 s to the real server over ssh |
+| Zotero's own files before and after | The same, byte for byte |
+| Zotero is open, or its last changes are not yet in its main file | They are taken over, too |
+| A Papis library with folders, notes and several files | Everything is there |
+| Interrupted halfway, and repeated | It goes on where it stopped, and nothing is there twice |
+| A citation key that is already used here | The item gets another key, and the user is told |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
 
 ## M6: what was checked
 
@@ -242,4 +257,5 @@ Nothing.
 
 ## Next step
 
-M7: taking over libraries from Zotero and Papis, with counts that match.
+M8 is the graphical interface, which has its own plan. Before it starts, a test client uses every method of the
+protocol, to show that a frontend needs nothing else.

@@ -154,6 +154,22 @@ done
 wait $clients
 [ "$(bibterm count tag tag:parallel-1 | grep -c parallel-)" = 8 ] || fail "a tag was lost"
 
+step "take over a library of Papis"
+mkdir -p papis/topic/one
+printf 'title: Taken over\nauthor: Roe, Jo\nyear: 2001\nref: roe2001\ntype: book\nfiles:\n- a.txt\n- lost.pdf\n' > papis/topic/one/info.yaml
+echo "a file" > papis/topic/one/a.txt
+has "$(bibterm migrate papis papis --dry-run)" "Would be taken over from Papis: 1 items, 1 files"
+refused bibterm show roe2001
+out=$(bibterm migrate papis papis)
+has "$out" "Taken over from Papis: 1 items, 1 files, 0 notes, 1 collections"
+has "$out" "file is missing: topic/one/lost.pdf"
+has "$(bibterm migrate papis papis)" "Already here, and not touched: 1 items"
+has "$(bibterm ls in:topic)" "roe2001"
+bibterm get roe2001 -o taken.txt > /dev/null
+cmp taken.txt papis/topic/one/a.txt || fail "the file differs"
+refused bibterm migrate zotero papis
+has "$out" "there is no zotero.sqlite"
+
 step "move the data folder and use it there"
 mv "my data" "moved elsewhere"
 refused bibterm ls

@@ -4,15 +4,17 @@
 
 #include "cli/common.hpp"
 #include "client/backup.hpp"
+#include "client/migrate.hpp"
 #include "core/versions.hpp"
 
 namespace bt {
 namespace {
 
-void progress(size_t done, size_t all) {
+void show_progress(size_t done, size_t all, const char* what) {
     if (isatty(2))
-        std::cerr << "\r" << done << " of " << all << " files" << (done == all ? "\n" : "") << std::flush;
+        std::cerr << "\r" << done << " of " << all << what << (done == all ? "\n" : "") << std::flush;
 }
+void progress(size_t done, size_t all) { show_progress(done, all, " files"); }
 
 void check(bool repair, const std::string& backup) {
     json result = engine().call("check", {{"repair", repair || !backup.empty()}});
@@ -127,6 +129,32 @@ void export_tree(const std::string& folder, const Strings& query) {
     std::cout << "Exported " << items.size() << " items to " << folder << "\n";
 }
 
+void migrate(const Migration& from, bool really) {
+    json result{{"items", from.items.size()},
+                {"collections", from.collections.size()},
+                {"files", 0},
+                {"notes", 0},
+                {"known", 0},
+                {"remarks", from.remarks}};
+    if (really) {
+        result =
+            take_over(engine(), from, [](size_t done, size_t all) { show_progress(done, all, " items"); });
+    } else {
+        for (auto& item : from.items)
+            for (auto& file : item.files) {
+                json& count = result[file.role == "note" ? "notes" : "files"];
+                count = count.get<size_t>() + 1;
+            }
+    }
+    if (!readable(result)) return;
+    std::cout << (really ? "Taken over from " : "Would be taken over from ") << from.program << ": "
+              << result["items"] << " items, " << result["files"] << " files, " << result["notes"]
+              << " notes, " << result["collections"] << " collections\n";
+    if (result["known"] != 0) std::cout << "Already here, and not touched: " << result["known"] << " items\n";
+    if (!result["remarks"].empty()) std::cout << "Please note:\n";
+    for (auto& remark : result["remarks"]) std::cout << "  " << plain(remark) << "\n";
+}
+
 }  // namespace
 
 void add_maintenance_commands(CLI::App& app) {
@@ -164,6 +192,33 @@ void add_maintenance_commands(CLI::App& app) {
     c->add_option("folder", folder)->required();
     c->add_option("query", query, "Only what this search finds");
     c->callback([] { export_tree(folder, query); });
+
+    static std::string library = "main", linked;
+    static bool dry_run = false;
+    auto* group =
+        app.add_subcommand("migrate", "Take over the library of another program, which is not changed")
+            ->require_subcommand(1);
+    auto options = [](CLI::App* command) {
+        command->add_option("--library", library, "The library here that gets the items (default: main)");
+        command->add_flag("--dry-run", dry_run, "Only say what would be taken over");
+    };
+    c = group->add_subcommand("zotero",
+                              "From Zotero's data folder, with files, notes, annotations and groups");
+    c->add_option("folder", folder, "Default: ~/Zotero");
+    c->add_option("--linked", linked, "Where Zotero's base folder for linked files is now");
+    options(c);
+    c->callback([] {
+        const char* home = std::getenv("HOME");
+        const fs::path from = folder.empty() ? fs::path(home ? home : "") / "Zotero" : fs::path(folder);
+        migrate(read_zotero(from, library_id(library), linked), !dry_run);
+    });
+    c = group->add_subcommand("papis", "From a Papis library: the folder with a folder for each document");
+    c->add_option("folder", folder)->required();
+    options(c);
+    c->callback([] {
+        const json types = engine().call("record.list", {{"kind", "type"}});
+        migrate(read_papis(folder, library_id(library), types.get<std::vector<json>>()), !dry_run);
+    });
 }
 
 }  // namespace bt

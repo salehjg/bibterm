@@ -609,6 +609,24 @@ that feature. After switching, stop using server1: edits made on both would not 
 Do not copy the data folder with `cp` or `rsync` while the engine is running. If nothing is running, a
 plain copy works.
 
+### Coming from Zotero or Papis
+
+`bibterm migrate zotero` and `bibterm migrate papis DIR` take over a whole library. The client reads it, because it is
+on your own computer, and sends it to the engine like everything else. The other program's data is never changed;
+Zotero's database is copied first, so Zotero may be running.
+
+- **Everything comes along:** items with all their fields, creators and tags, collections with their nesting, files,
+  notes, related items, the time an item was added, and what is in the trash. Each Zotero group becomes a library.
+- **Unknown item types are created**, such as `patent` or `podcast`, instead of becoming `other`.
+- **Zotero keeps annotations and notes in its database.** Notes become Markdown files, and the annotations of a PDF
+  become a note with page numbers.
+- **It can be repeated.** An item gets the same ID each time, so an interrupted run goes on where it stopped, and a
+  later one takes only what is new. Items that are here already are not touched.
+- **What cannot be taken over is listed:** missing files, saved searches, pictures inside notes, renamed collections,
+  and citation keys that were already used.
+
+`--dry-run` only shows what would happen.
+
 ## 11. Code structure and build
 
 ### Dependencies
@@ -624,6 +642,7 @@ built with bibterm. Installed system libraries are ignored, so every machine bui
 | cpp-httplib 0.72 | Web requests | MIT |
 | Mbed TLS 3.6 | HTTPS and SHA-256 | Apache 2.0 or GPL |
 | MuPDF 1.28 | PDF text, page images, annotations, text recognition | AGPL |
+| fkYAML 0.4 | Reading Papis libraries, in the CLI only | MIT |
 | doctest 2.5 | Tests only | MIT |
 
 The engine is 7 MB and `bibterm-pdf` 20 MB, and both need only the C library. Most of the second is MuPDF with
@@ -650,7 +669,7 @@ src/core/     Database, FileStore, Journal, SearchIndex, Query, Documents, BibTe
 src/engine/   Engine, Lookup, AI client, request handlers, main
 src/pdf/      bibterm-pdf, the helper around MuPDF
 src/rpc/      Channel (frames and messages), shared by both programs
-src/client/   client library: Client, Workspace (working copies), Backup
+src/client/   client library: Client, Workspace (working copies), Backup, and taking over other libraries
 src/cli/      the CLI, a thin layer over the client library
 tests/        unit tests and end-to-end tests
 ```
@@ -696,6 +715,7 @@ bibterm restore DIR                     --snapshot NAME
 bibterm check                           --repair | --repair-from BACKUP
 bibterm prune | reindex                 --yes
 bibterm export DIR QUERY
+bibterm migrate zotero | papis DIR      --dry-run --library NAME
 
 bibterm watch
 

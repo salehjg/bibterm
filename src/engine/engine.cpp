@@ -141,7 +141,10 @@ json Engine::create(const std::string& kind, json record, const json& files) {
         if (!is_slug(id))
             throw Error("invalid", "use lowercase letters, digits and dashes for the ID: " + id);
         if (db_.get(kind, id)) throw Error("conflict", kind + " " + id + " already exists");
-        record["created"] = now();
+        // An item from another program may bring the time it was added there.
+        const std::string created = string_at(record, "created");
+        if (created.size() != 20 || created.find_first_not_of("0123456789-:TZ") != created.npos)
+            record["created"] = now();
         record.erase("rev");
         if (kind == "item") {
             record["files"] = json::array();

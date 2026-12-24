@@ -1,4 +1,4 @@
-add_executable(unit_tests unit.cpp documents.cpp assistant.cpp)
+add_executable(unit_tests unit.cpp documents.cpp assistant.cpp migrate.cpp)
 add_executable(fake_ai fake_ai.cpp)
 target_link_libraries(unit_tests PRIVATE bibterm_engine_lib bibterm_client doctest httplib)
 target_link_libraries(fake_ai PRIVATE bibterm_base httplib)
@@ -6,7 +6,7 @@ target_link_libraries(fake_ai PRIVATE bibterm_base httplib)
 add_executable(lookup_test EXCLUDE_FROM_ALL lookup.cpp)  # not part of ctest, see there
 target_link_libraries(lookup_test PRIVATE bibterm_engine_lib)
 add_dependencies(lookup_test bibterm-pdf)
-add_dependencies(unit_tests bibterm-pdf)
+add_dependencies(unit_tests bibterm-pdf bibterm-engine)
 # Beside bibterm-pdf, which the engine expects in its own folder.
 set_target_properties(lookup_test unit_tests fake_ai PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 

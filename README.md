@@ -86,6 +86,17 @@ bibterm export DIR                               # a readable tree with a .bib f
 
 A backup has everything, including settings, types and history. Later ones only copy what is new.
 
+## Coming from Zotero or Papis
+
+```
+bibterm migrate zotero --dry-run         # shows what would be taken over; default folder ~/Zotero
+bibterm migrate zotero
+bibterm migrate papis ~/Documents/papers
+```
+
+Collections, files, notes, annotations and tags come along, and the other program's data is not changed. You can repeat
+it later to get what is new.
+
 ## Questions, with a local language model
 
 Optional. It needs a server with an OpenAI-style API, such as `llama-server`, that the engine's machine can reach.
