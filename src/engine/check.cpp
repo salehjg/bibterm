@@ -117,12 +117,14 @@ json Engine::check(bool repair) {
                                                        file["name"].get<std::string>());
         } catch (const Error&) {  // a damaged record, reported above
         }
-    for (auto& [hash, place] : files)
-        if (!files_.has(hash))
-            report("file missing: " + place, false);
-        else if (!files_.intact(hash))
-            report("file damaged: " + place, false);
-    return {{"problems", problems}, {"items", items}, {"files", files.size()}};
+    json lost = json::array();
+    for (auto& [hash, place] : files) {
+        const bool there = files_.has(hash);
+        if (there && files_.intact(hash)) continue;
+        report((there ? "file damaged: " : "file missing: ") + place, false);
+        lost.push_back({{"hash", hash}, {"problem", problems.back()["problem"]}});
+    }
+    return {{"problems", problems}, {"items", items}, {"files", files.size()}, {"lost", lost}};
 }
 
 }  // namespace bt

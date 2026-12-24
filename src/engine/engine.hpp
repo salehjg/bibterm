@@ -76,10 +76,23 @@ class Engine {
     std::string export_bibtex(const std::string& query);
     json export_csl(const std::string& query);  // for word processors and citation tools
 
+    // Backup, restore and cleaning up (backup.cpp).
+    // Writes a copy of the database as it is now. Returns what a backup needs: the hash and size of the copy,
+    // the contents it refers to, and what is damaged.
+    json snapshot(const fs::path& target);
+    json check_backup_place(const fs::path& folder, const std::string& probe);
+    void backup_done(int64_t last);  // `last` as returned by snapshot
+    json backup_status();            // {"changes" since the last one, and its "time", "device", "days"}
+    void require_new();              // refuses if there is anything a restore would overwrite
+    json restore(const fs::path& snapshot);
+    // Lists old versions of files and contents that nothing refers to, and removes them if `really`.
+    json prune(bool really);
+
     json check(bool repair);
     void reindex() { index_.rebuild(); }
 
     FileStore& files() { return files_; }
+    fs::path cache() const { return data_ / "cache"; }
     Documents& documents() { return documents_; }
     Fetch fetch = http_get;          // tests replace it
     std::string identity();          // of the data, wherever it is

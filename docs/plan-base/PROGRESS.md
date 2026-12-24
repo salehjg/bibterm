@@ -2,8 +2,8 @@
 
 Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
 
-**Status: M1 to M4 are done.** bibterm reads PDFs, finds out what they are, makes their text searchable, and works
-on one machine, over ssh and offline. Next is M5: backup and restore.
+**Status: M1 to M5 are done.** bibterm reads and identifies PDFs, works on one machine, over ssh and offline, and has
+backup, restore and repair. Next is M6: search by meaning, questions and summaries with a local LLM.
 
 ## Milestones
 
@@ -14,10 +14,28 @@ on one machine, over ssh and offline. Next is M5: backup and restore.
 | M2 | Remote use over ssh and the forwarded socket | Done |
 | M3 | Versions, conflicts, notes, working copies, offline queue | Done |
 | M4 | PDF reading and metadata lookup | Done |
-| M5 | Backup, restore, check, prune | Not started |
+| M5 | Backup, restore, check, prune | Done |
 | M6 | Search by meaning, questions, summaries, tags | Not started |
 | M7 | Migration from Zotero and Papis | Not started |
 | M8 | GUI | Not started, planned separately |
+
+## M5: what was checked
+
+| Check | Result |
+|---|---|
+| Restore under another path, user and home folder | Every record, its whole history, all versions and all files are the same. The old path appears in no file, neither in the new data folder nor in the backup |
+| The same between this laptop and the real server, 1,000 items with files | Backup 3.2 s, a second one 0.2 s, restore 3.3 s; identical |
+| Restore into a library that is in use | Refused, nothing changed |
+| Damaged and missing files | Found by `check`, brought back by `check --repair-from` |
+| Damage in the library during a backup, or in the backup itself | Reported. Good copies are never replaced, a damaged snapshot is not restored, `--verify` repairs damaged copies |
+| The backup is killed at five different moments | Never listed as a snapshot, and the next backup completes it |
+| Four clients add items while three backups run | No writer is disturbed. Each snapshot restores to a library that passes all checks |
+| A restore is stopped halfway | The library is still empty and sound, and the restore can be repeated |
+| Targets inside the data folder, also through a link, around it, or with other files in them | Refused, nothing is left behind |
+| `prune` | Removes only old versions and unused contents, keeps conflicts and everything from the last day |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
+
+The test found that lists had no fixed order for items added in the same second. Fixed.
 
 ## M4: what was checked
 
@@ -112,7 +130,7 @@ A real network adds its own delay to these.
 
 ## M1: what was checked
 
-`ctest --test-dir build -j8` runs all of this and M2 to M4 in about 15 seconds, except the first and the last three rows.
+`ctest --test-dir build -j8` runs all of this and M2 to M5 in about 15 seconds, except the first and the last three rows.
 
 | Check | Result |
 |---|---|
@@ -137,11 +155,11 @@ an empty library.
 
 ### Limits for now
 
-- `check --repair` repairs records and history, not PDFs. That needs a backup (M5).
+- A record that is damaged in the database and in the journal can only come back by restoring a whole snapshot.
 - A name typed as "Jane Doe" is stored that way. BibTeX import turns it into "Doe, Jane".
 - Search ignores case only for unaccented letters in `tag:` and in made-up fields. Normal words also ignore
   accents.
-- There is no backup command yet, so keep the originals of what you add.
+- Backups are made when you run the command. For regular ones, put it into cron or a systemd timer.
 
 ## Latest comments and what changed
 
@@ -206,4 +224,4 @@ Nothing.
 
 ## Next step
 
-M5: backup outside the data folder, restore anywhere, repair of damaged files from a backup, and cleaning up.
+M6: search by meaning, questions with cited pages, summaries and tags, through your local LLM server.

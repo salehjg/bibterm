@@ -966,3 +966,95 @@ TEST_CASE("the protocol copes with noise, unknown methods and unread files") {
     CHECK(status == 0);
     close(from[0]);
 }
+
+// ---------- Backup ----------
+
+TEST_CASE("a snapshot is restored completely or not at all") {
+    Folder from, to;
+    const fs::path copy = from.path / "copy.db";
+    Engine source(from);
+    const json item = make(source, "Kept");
+    source.edit("item", item["id"], json::array({{{"path", "/fields/note"}, {"new", "changed"}}}));
+    CHECK(source.backup_status()["changes"] > 0);
+    const json manifest = source.snapshot(copy);
+    CHECK(manifest["problems"].empty());
+    CHECK(manifest["counts"]["item"] == 1);
+    CHECK_FALSE(fs::exists(copy.string() + "-wal"));
+    source.backup_done(manifest["last"]);
+    CHECK(source.backup_status()["changes"] == 0);
+
+    {
+        Engine target(to);
+        target.require_new();
+        SUBCASE("stopped after the journal was removed") {
+            Journal(to.path / "journal", *std::make_unique<Database>(to.path / "bibterm.db")).clear();
+        }
+        SUBCASE("without interruption") {}
+    }
+    {
+        Engine target(to);
+        CHECK(target.check(false)["problems"].empty());
+        CHECK(target.restore(copy)["items"] == 1);
+        CHECK(target.identity() == source.identity());
+        CHECK(target.history("item", item["id"]) == source.history("item", item["id"]));
+        CHECK(code_of([&] { target.restore(copy); }) == "conflict");
+        CHECK(target.check(false)["problems"].empty());
+    }
+    Engine::rebuild(to);  // the journal is the restored one, too
+    CHECK(Engine(to).get("item", item["id"])["fields"]["note"] == "changed");
+}
+
+TEST_CASE("a backup tells what is damaged") {
+    Folder folder;
+    Engine e(folder);
+    const json item = make(e, "Damaged later");
+    Sqlite(folder.path / "bibterm.db")
+        .exec("UPDATE record SET json = replace(json, 'later', 'lated') WHERE kind = 'item'");
+    const json manifest = e.snapshot(folder.path / "copy.db");
+    REQUIRE(manifest["problems"].size() == 1);
+    CHECK(manifest["problems"][0] == "item " + item["id"].get<std::string>() + " is damaged");
+}
+
+TEST_CASE("pruning removes old versions, but not what a conflict needs") {
+    Folder folder;
+    Engine e(folder);
+    auto hash = [&](const char* content) { return store(e, content); };
+    const std::string id = e.create(
+        "item", {{"fields", {{"title", "T"}}}},
+        json::array({{{"hash", hash("a1")}, {"name", "a"}}, {{"hash", hash("b1")}, {"name", "b"}}}))["id"];
+    auto file = [&](int i) { return e.get("item", id)["files"][i]; };
+    const json a1 = file(0)["versions"][0]["id"], b1 = file(1)["versions"][0]["id"];
+    e.commit_file(id, file(0)["id"], hash("a2"), {a1});
+    e.commit_file(id, file(1)["id"], hash("b2"), {b1});
+    e.commit_file(id, file(1)["id"], hash("b3"), {b1});  // a conflict
+    const std::string unused = hash("nobody refers to this");
+
+    CHECK(e.prune(false)["versions"].size() == 1);
+    CHECK(file(0)["versions"].size() == 2);
+    CHECK(e.prune(true)["contents"] == 0);  // all of them are from today
+    CHECK(file(0)["versions"].size() == 1);
+    CHECK(file(1)["versions"].size() == 3);
+    for (auto& entry : fs::recursive_directory_iterator(folder.path / "files"))
+        if (entry.is_regular_file())
+            fs::last_write_time(entry.path(), fs::file_time_type::clock::now() - std::chrono::hours(48));
+    CHECK(e.prune(true)["contents"] == 2);
+    CHECK_FALSE(e.files().has(unused));
+    CHECK_FALSE(e.files().has(sha256("a1")));
+    CHECK(e.files().has(sha256("b1")));
+    CHECK(e.check(false)["problems"].empty());
+    // A device that still has the removed version uploads its changes: they become a version of their own.
+    e.commit_file(id, file(0)["id"], hash("a3"), {a1});
+    CHECK(current_versions(file(0)).size() == 2);
+}
+
+TEST_CASE("names of files are safe on any system") {
+    CHECK(safe_name("smith:2020/a.pdf") == "smith_2020_a.pdf");
+    CHECK(safe_name("../../.bashrc") == "_.._.._.bashrc");
+    CHECK(safe_name("") == "_");
+    CHECK(safe_name("ünï.pdf") == "ünï.pdf");
+    std::string longest;
+    while (longest.size() < 300) longest += "ü";
+    const std::string cut = safe_name(longest + ".pdf");
+    CHECK(cut.size() == 200);
+    CHECK(cut.ends_with("ü.pdf"));
+}

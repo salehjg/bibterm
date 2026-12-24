@@ -60,6 +60,7 @@ class FileLock {
 // $variable/bibterm if that is set, else ~/fallback/bibterm.
 fs::path user_folder(const char* variable, const char* fallback);
 
+std::string safe_name(const std::string& name);  // as a file name, on any system
 std::string read_file(const fs::path& path);
 void write_all(int fd, std::string_view data);
 void sync_folder(const fs::path& folder);  // makes a rename or a new file survive a power loss

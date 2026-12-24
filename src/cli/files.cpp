@@ -192,6 +192,15 @@ void status() {
         const json unsure = engine().call("item.search", {{"query", "is:unsure"}, {"limit", 0}});
         if (unsure["total"] != 0)
             std::cout << "Items to identify, see bibterm ls is:unsure: " << unsure["total"] << "\n";
+        const json backup = engine().call("backup.status");
+        const int64_t changes = backup["changes"], days = backup.value("days", int64_t{0});
+        if (backup.contains("time") && (changes == 0 || days < 7))
+            std::cout << "Last backup: " << plain(backup["time"]).substr(0, 10) << "\n";
+        else if (backup.contains("time"))
+            std::cout << bold("The last backup is " + std::to_string(days) + " days old")
+                      << ", and there were " << changes << " changes since\n";
+        else if (engine().call("item.search", {{"limit", 0}})["total"] != 0)
+            std::cout << bold("There is no backup yet") << "; see: bibterm backup --help\n";
         const json conflicts = engine().call("item.search", {{"query", "is:conflict"}, {"limit", -1}});
         for (auto& i : conflicts["items"])
             for (auto& file : i["files"])

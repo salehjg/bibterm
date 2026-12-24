@@ -21,9 +21,12 @@ class Documents {
     bool has_text(const std::string& hash) const { return fs::exists(text_path(hash)); }
     json text(const std::string& hash) const;
     void forget_scanned();  // so that they are read again, after text recognition was switched on
+    void forget_removed();  // the text of files that are gone
     void extract(const std::string& hash, const std::string& name, const std::string& languages);
 
   private:
+    template <class F>
+    void forget_if(F&& condition);
     json all_pages(const std::string& hash, const std::string& name, const std::string& languages);
     fs::path text_path(const std::string& hash) const;
     std::vector<std::string> command(const std::string& hash, const std::string& name) const;

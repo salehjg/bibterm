@@ -17,9 +17,15 @@ class Client {
     Client& operator=(const Client&) = delete;
 
     json call(const std::string& method, const json& params = json::object());
-    std::string upload(const fs::path& file);                        // returns the hash
-    void download(const std::string& hash, const fs::path& target);  // checks the content
-    const json& about() const { return about_; }                     // what the engine said about itself
+    // Calls that send a file along, or receive one, whose content is then compared with the "hash" in the
+    // answer.
+    json send(const std::string& method, const json& params, const fs::path& file);
+    json receive(const std::string& method, const json& params, const fs::path& target);
+    std::string upload(const fs::path& file) { return send("blob.put", json::object(), file).at("hash"); }
+    void download(const std::string& hash, const fs::path& target) {
+        receive("blob.get", {{"hash", hash}}, target);
+    }
+    const json& about() const { return about_; }  // what the engine said about itself
 
   private:
     void start(const std::vector<std::string>& command);

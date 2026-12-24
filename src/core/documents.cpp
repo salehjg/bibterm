@@ -66,11 +66,21 @@ json Documents::text(const std::string& hash) const {
     return found.is_object() ? found : json{{"pages", json::array()}, {"references", json::array()}};
 }
 
-void Documents::forget_scanned() {
+template <class F>
+void Documents::forget_if(F&& condition) {
     if (!fs::exists(cache_ / "text")) return;
+    std::vector<fs::path> found;
     for (auto& entry : fs::recursive_directory_iterator(cache_ / "text"))
-        if (entry.is_regular_file() && text(entry.path().stem()).value("problem", "") == "scanned")
-            fs::remove(entry.path());
+        if (entry.is_regular_file() && condition(entry.path().stem().string())) found.push_back(entry.path());
+    for (auto& file : found) fs::remove(file);
+}
+
+void Documents::forget_scanned() {
+    forget_if([&](const std::string& hash) { return text(hash).value("problem", "") == "scanned"; });
+}
+
+void Documents::forget_removed() {
+    forget_if([&](const std::string& hash) { return !fs::exists(files_.path(hash)); });
 }
 
 // In parts, so that a long scan has the time it needs, and a page that cannot be read does not cost the

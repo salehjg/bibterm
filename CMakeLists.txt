@@ -27,7 +27,7 @@ add_library(bibterm_engine_lib STATIC
     src/core/process.cpp src/core/document_text.cpp src/engine/http.cpp src/engine/lookup.cpp
     src/core/documents.cpp src/engine/defaults.cpp src/engine/engine.cpp src/engine/files.cpp
     src/engine/import.cpp
-    src/engine/check.cpp src/engine/server.cpp)
+    src/engine/backup.cpp src/engine/check.cpp src/engine/server.cpp)
 target_link_libraries(bibterm_engine_lib PUBLIC bibterm_base sqlite PRIVATE httplib)
 set_source_files_properties(src/engine/http.cpp PROPERTIES COMPILE_DEFINITIONS
     "BIBTERM_CERTIFICATES=\"${cacert_SOURCE_DIR}/cacert-2026-12-03.pem\"")
@@ -36,14 +36,14 @@ target_precompile_headers(bibterm_engine_lib PRIVATE <nlohmann/json.hpp>)  # onl
 add_executable(bibterm-pdf src/pdf/main.cpp)
 target_link_libraries(bibterm-pdf PRIVATE bibterm_options json mupdf)
 
-add_library(bibterm_client STATIC src/client/client.cpp src/client/workspace.cpp)
+add_library(bibterm_client STATIC src/client/backup.cpp src/client/client.cpp src/client/workspace.cpp)
 target_link_libraries(bibterm_client PUBLIC bibterm_base)
 
 add_executable(bibterm-engine src/engine/main.cpp)
 target_link_libraries(bibterm-engine PRIVATE bibterm_engine_lib cli11)
 
 add_executable(bibterm
-    src/cli/main.cpp src/cli/common.cpp src/cli/items.cpp src/cli/files.cpp src/cli/records.cpp)
+    src/cli/main.cpp src/cli/common.cpp src/cli/items.cpp src/cli/files.cpp src/cli/maintenance.cpp src/cli/records.cpp)
 target_link_libraries(bibterm PRIVATE bibterm_client cli11)
 target_precompile_headers(bibterm PRIVATE <CLI11.hpp> <nlohmann/json.hpp>)
 

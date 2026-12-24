@@ -187,7 +187,7 @@ json SearchIndex::search(const Query& query, const std::string& sort, int limit,
         json items = json::array();
         auto row = select(*sql_, "SELECT json FROM item", query,
                           "ORDER BY " + column + " COLLATE NOCASE" + (descending ? " DESC" : "") +
-                              ", rowid LIMIT ? OFFSET ?");
+                              ", citekey, rowid LIMIT ? OFFSET ?");
         row.bind(limit, offset);
         while (row.step()) items.push_back(json::parse(row.str(0)));
         auto total = select(*sql_, "SELECT count(*) FROM item", query, "");

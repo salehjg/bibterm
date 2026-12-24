@@ -3,7 +3,9 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <fstream>
+#include <vector>
 
 namespace bt {
 
@@ -46,9 +48,32 @@ std::string FileStore::Writer::finish() {
     std::string hash = sum_.hex();
     fs::path target = store_.path(hash);
     if (fs::create_directories(target.parent_path())) sync_folder(store_.folder_);
-    fs::rename(temporary_, target);  // the same content may already be there, which is fine
+    const FileLock lock(store_.folder_ / "lock", FileLock::shared);
+    fs::rename(temporary_, target);  // the same content may already be there; now it is new again
     sync_folder(target.parent_path());
     return hash;
+}
+
+FileStore::Unused FileStore::unused(const std::set<std::string>& used, bool remove) {
+    const FileLock lock(folder_ / "lock");  // so that no content comes back between looking and removing
+    const auto yesterday = fs::file_time_type::clock::now() - std::chrono::hours(24);
+    Unused out;
+    std::vector<fs::path> found;
+    for (auto& entry : fs::recursive_directory_iterator(folder_)) {
+        const fs::path& file = entry.path();
+        std::error_code gone;  // a temporary file can vanish at any time
+        if (!entry.is_regular_file(gone) || file.parent_path() == folder_ || used.contains(file.filename()))
+            continue;
+        const auto time = entry.last_write_time(gone);
+        const uintmax_t size = entry.file_size(gone);
+        if (gone || time > yesterday) continue;
+        ++out.count;
+        out.bytes += size;
+        found.push_back(file);
+    }
+    if (remove)
+        for (auto& file : found) fs::remove(file);
+    return out;
 }
 
 }  // namespace bt

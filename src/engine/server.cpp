@@ -40,6 +40,13 @@ json put_blob(Request& r) {
     return {{"hash", writer.finish()}};
 }
 
+json missing_blobs(Request& r) {
+    json out = json::array();
+    for (auto& hash : r.params.at("hashes"))
+        if (!r.engine.files().has(hash)) out.push_back(hash);
+    return out;
+}
+
 json get_blob(Request& r) {
     const std::string hash = r.str("hash");
     if (!r.engine.files().has(hash)) throw Error("not_found", "there is no such file");
@@ -48,7 +55,44 @@ json get_blob(Request& r) {
     r.length = std::min(r.params.value("length", size), size - offset);
     r.body = std::make_unique<std::ifstream>(path, std::ios::binary);
     r.body->seekg(static_cast<std::streamoff>(offset));
-    return {{"size", size}};
+    return {{"size", size}, {"hash", hash}};
+}
+
+// ---------- Backup ----------
+
+// Its content is not needed any more once this process is done with it.
+struct TemporaryFile {
+    fs::path path;
+    ~TemporaryFile() {
+        std::error_code ignored;
+        for (auto suffix : {"", "-wal", "-shm", "-journal"}) fs::remove(path.string() + suffix, ignored);
+    }
+};
+
+json get_snapshot(Request& r) {
+    const TemporaryFile copy{r.engine.cache() / ("snapshot-" + new_id())};
+    const json manifest = r.engine.snapshot(copy.path);
+    r.body = std::make_unique<std::ifstream>(copy.path, std::ios::binary);
+    r.length = manifest["size"];
+    return manifest;
+}
+
+// First the contents are uploaded with blob.put, then this puts the records in place, all or nothing.
+json restore_snapshot(Request& r) {
+    r.engine.require_new();
+    if (r.params.value("check", false)) return true;  // to know before a long upload
+    const TemporaryFile copy{r.engine.cache() / ("snapshot-" + new_id())};
+    Sha256 sum;
+    {
+        std::ofstream out(copy.path, std::ios::binary);
+        r.channel.read_body([&](std::string_view piece) {
+            sum.update(piece);
+            out.write(piece.data(), static_cast<std::streamsize>(piece.size()));
+        });
+        if (!out.flush()) throw Error("failed", "cannot write the snapshot");
+    }
+    if (sum.hex() != r.str("hash")) throw Error("damaged", "this snapshot is damaged");
+    return r.engine.restore(copy.path);
 }
 
 // ---------- Reading documents: {"hash", "name"} say which one, and the name what kind it is ----------
@@ -131,6 +175,7 @@ const std::map<std::string, Handler> kMethods{
      }},
     {"blob.put", put_blob},
     {"blob.get", get_blob},
+    {"blob.missing", missing_blobs},
     {"file.add", [](Request& r) { return r.engine.add_file(r.str("item"), r.params.at("file")); }},
     {"file.commit",
      [](Request& r) {
@@ -161,6 +206,16 @@ const std::map<std::string, Handler> kMethods{
      }},
     {"bibtex.export", [](Request& r) { return json(r.engine.export_bibtex(r.str("query", ""))); }},
     {"csl.export", [](Request& r) { return r.engine.export_csl(r.str("query", "")); }},
+    {"snapshot.get", get_snapshot},
+    {"snapshot.restore", restore_snapshot},
+    {"backup.check", [](Request& r) { return r.engine.check_backup_place(r.str("folder"), r.str("probe")); }},
+    {"backup.done",
+     [](Request& r) {
+         r.engine.backup_done(r.params.at("last"));
+         return json(true);
+     }},
+    {"backup.status", [](Request& r) { return r.engine.backup_status(); }},
+    {"prune", [](Request& r) { return r.engine.prune(r.params.value("really", false)); }},
     {"check", [](Request& r) { return r.engine.check(r.params.value("repair", false)); }},
     {"reindex",
      [](Request& r) {

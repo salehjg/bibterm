@@ -2,21 +2,17 @@
 # What can only go wrong over a real connection. Argument: the folder with both programs.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/common.sh"
 bin=$1
 PATH=$bin:$PATH
 work=$(mktemp -d "$PWD/remote-XXXXXX")
-trap 'stop_sshd; [ -z "${helpers:-}" ] || kill $helpers 2> /dev/null || true; rm -rf "$work"' EXIT
+trap 'stop_sshd; clean_up' EXIT
 . "$here/sshd.sh"
 cd "$work"
-export HOME="$work/home" LC_ALL=C.UTF-8
-unset XDG_CONFIG_HOME XDG_DATA_HOME BIBTERM_DATA
+export HOME="$work/home"
 mkdir -p home server/.local/bin
 start_sshd "$work/ssh" "$work/server"
 
-step() { echo "- $1"; current=$1; }
-fail() { echo "FAILED: $current: $1"; exit 1; }
-has() { printf '%s\n' "$1" | grep -qF -- "$2" || fail "expected '$2' in: $1"; }
-refused() { if out=$("$@" 2>&1); then fail "should have been refused: $*"; fi; }
 wait_for() { for i in $(seq 100); do "$@" && return; sleep 0.1; done; fail "waited too long for: $*"; }
 
 step "a server without bibterm, and one that does not exist"
@@ -68,10 +64,15 @@ for client in 1 2 3 4 5 6; do
     done &
     helpers="${helpers:-} $!"
 done
-killed= stop=$(($(date +%s) + 20))
+killed= stop=$(($(date +%s) + 40)) done=0
 touch confirmed
-while { [ ${#killed} -lt 40 ] || [ "$(wc -l < confirmed)" -lt 40 ]; } && [ "$(date +%s)" -lt $stop ]; do
-    [ "$(wc -l < confirmed)" -ge 40 ] || sleep 0.0$(shuf -i 1-5 -n 1)  # give a slow build a chance
+while { [ ${#killed} -lt 40 ] || [ $done -lt 40 ]; } && [ "$(date +%s)" -lt $stop ]; do
+    done=$(wc -l < confirmed)
+    if [ $done -lt 40 ]; then
+        # A slow build must get something done, too: do not kill faster than the clients write.
+        [ ${#killed} -le $done ] || { sleep 0.05; continue; }
+        sleep 0.0$(shuf -i 1-5 -n 1)
+    fi
     # The engines of this test only: their command line has its data folder in it.
     pkill -9 -f "bibterm-engine --stdio --data $work" && killed=${killed}x
 done
@@ -88,7 +89,12 @@ step "one client sees what another does"
 bibterm watch > seen &
 helpers=$!
 wait_for pgrep -P $helpers > /dev/null
-tagged() { bibterm tag shared "try-$(wc -c < seen)" > /dev/null; grep -q "item shared" seen; }
+tries=0
+tagged() {
+    tries=$((tries + 1))  # a tag that is there already would change nothing, and nothing would be seen
+    bibterm tag shared "try-$tries" > /dev/null
+    grep -q "item shared" seen
+}
 wait_for tagged
 kill $helpers
 helpers=

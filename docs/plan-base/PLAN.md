@@ -89,6 +89,7 @@ from database transactions and never from shared memory.
   files/ab/<sha256>           PDFs and every other file, never modified
   journal/000000000001.jsonl  second copy of every change, as plain text; named after its first change
   cache/                      search index and extracted text; safe to delete
+  last-backup.json            when the last backup was made, for the reminder in bibterm status
 ```
 
 **You choose where it is.** The first of these that is set wins: `--data DIR`, the `BIBTERM_DATA`
@@ -320,7 +321,7 @@ can do, a GUI can do too.
 | BibTeX in and out, CSL-JSON out | `bibtex.import`, `bibtex.export`, `csl.export` |
 | AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.run` |
 | What still waits to be read or looked up | `work.status` |
-| Maintenance | `snapshot.get`, `snapshot.restore`, `check`, `reindex`, `prune` |
+| Maintenance | `snapshot.get`, `snapshot.restore`, `blob.missing`, `backup.check`, `backup.done`, `backup.status`, `check`, `reindex`, `prune` |
 
 - **Live updates** use the change sequence from section 4. A client asks for changes after the last
   number it saw, and the call waits until there are some. Another request ends the wait early.
@@ -529,17 +530,34 @@ types, saved searches, settings, prompts and history. The journal and cache are 
 are rebuilt from the database. The machine-specific items in section 4 are not included.
 
 - **It must be outside the data folder.** The engine follows symbolic links and refuses a target
-  inside the data folder, or one that contains it. It warns if the target is on the same disk.
-- **It is safe while clients are writing.** SQLite produces a consistent copy. In a prototype, a copy
-  taken under six active writers was complete and passed its integrity check.
-- **It does not spread damage.** Records and files are checked while they are copied. A damaged file is
-  reported and never replaces a good copy in the backup.
-- **A partial backup never looks complete.** The snapshot gets its final name last.
-- **Later backups are small**, because only new files are copied. `--keep N` removes old snapshots.
+  inside the data folder, or one that contains it. The client puts an empty file into the target; if the engine can
+  see it, both are on the same machine. A folder that has other files in it is refused too.
+- **It is safe while clients are writing.** SQLite produces a consistent copy of all records at one moment.
+- **It does not spread damage.** Records and files are checked while they are copied. Damage is reported, and a
+  damaged file never replaces a good copy in the backup. Then no older snapshot is removed either.
+- **A partial backup never looks complete.** The snapshot gets its final name last, after everything has reached
+  the disk. The next backup uses the files an interrupted one has already copied.
+- **Later backups are small**, because only new files are copied. `--keep N` removes old snapshots, and the files
+  that only they needed. `--verify` also reads the files that are already in the backup.
 
-`bibterm restore DIR` accepts only an empty data folder, so it cannot overwrite a library. It checks
-every hash, then rebuilds the journal and index. `bibterm check` runs the same checks on a data folder
-in use.
+`bibterm restore DIR` accepts only a data folder that has no items, collections or types of its own, so it cannot
+overwrite a library. Files are uploaded first. Then the records are put in place in one transaction, so an interrupted
+restore leaves an empty library and can simply be repeated.
+
+`bibterm check` runs the same checks on a data folder in use. `bibterm check --repair-from DIR` gets damaged or
+missing files back from a backup.
+
+`bibterm status` says how old the last backup is, and that there is none.
+
+### Cleaning up
+
+`bibterm prune` lists the old versions of files, and contents that nothing refers to, such as those of removed files.
+It removes them only after you agree. Files with a conflict keep all versions, because settling it needs them.
+Contents of the last day always stay, because an upload may not be recorded yet. After that, an undo that needs a
+removed content is refused with the reason.
+
+`bibterm export DIR` writes a tree that other programs can read: a folder for each item, named by its citation key,
+and all items as one `.bib` and one `.json` file.
 
 ### Moving from server1 to server2
 
@@ -636,9 +654,11 @@ bibterm bib QUERY -o refs.bib           --csl
 bibterm ai search | ask "QUESTION"        --in COLLECTION
 bibterm ai summary | tags ITEM
 bibterm undo | history ITEM
-bibterm backup | restore DIR
+bibterm backup DIR                      --keep N --verify --list
+bibterm restore DIR                     --snapshot NAME
 bibterm check                           --repair | --repair-from BACKUP
-bibterm prune | reindex | export
+bibterm prune | reindex                 --yes
+bibterm export DIR QUERY
 
 bibterm watch
 

@@ -391,6 +391,12 @@ json Engine::undo(const std::string& kind, const std::string& ref) {
             throw Error("not_found", "there is nothing to undo");
         json record = past[past.size() - 2]["record"];
         const json& latest = past.back()["record"];
+        const std::string there = latest.is_object() ? text(latest) : "";
+        for (auto& file : record.value("files", json::array()))
+            for (auto& version : file["versions"])
+                if (!files_.has(version["hash"]) && there.find(version["hash"]) == there.npos)
+                    throw Error("not_found", "the content of " + file["name"].get<std::string>() +
+                                                 " was removed by prune, so this cannot be undone");
         if (latest.is_object()) record["rev"] = latest["rev"];
         return save(kind, record);
     });

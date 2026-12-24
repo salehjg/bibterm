@@ -113,6 +113,25 @@ fs::path user_folder(const char* variable, const char* fallback) {
     return fs::path(home) / fallback / "bibterm";
 }
 
+std::string safe_name(const std::string& name) {
+    std::string out;
+    for (char c : name)
+        out += static_cast<unsigned char>(c) < ' ' ||
+                       std::string_view("/\\:*?\"<>|\x7f").find(c) != std::string_view::npos
+                   ? '_'
+                   : c;
+    if (out.empty() || out[0] == '.') out.insert(0, "_");
+    // Systems allow 255 bytes. Cut before the ending, and not inside a character.
+    if (out.size() > 200) {
+        const size_t dot = out.rfind('.');
+        const std::string ending = dot != out.npos && out.size() - dot <= 12 ? out.substr(dot) : "";
+        size_t end = 200 - ending.size();
+        while (end > 0 && (static_cast<unsigned char>(out[end]) & 0xC0) == 0x80) --end;
+        out = out.substr(0, end) + ending;
+    }
+    return out;
+}
+
 std::string read_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) fail_errno("cannot read " + path.string());

@@ -3,26 +3,21 @@
 # Arguments: the folder with both programs, and how to connect: local, ssh or socket.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/common.sh"
 bin=$1
 mode=${2:-local}
 PATH=$bin:$PATH
 work=$(mktemp -d "$PWD/cli-XXXXXX")
-trap 'stop_sshd; [ -z "${helpers:-}" ] || kill $helpers; rm -rf "$work"' EXIT
+trap 'stop_sshd; clean_up' EXIT
 . "$here/sshd.sh"
 cd "$work"
-export HOME="$work/home" LC_ALL=C.UTF-8
-unset XDG_CONFIG_HOME XDG_DATA_HOME BIBTERM_DATA
+export HOME="$work/home"
 mkdir home
 
 server_home=$HOME
 [ $mode = local ] || server_home=$work/server
 server() { HOME=$server_home "$@"; }  # what a person does while logged in there
 
-step() { echo "- $1"; current=$1; }
-fail() { echo "FAILED: $current: $1"; exit 1; }
-has() { printf '%s\n' "$1" | grep -qF -- "$2" || fail "expected '$2' in: $1"; }
-hasnt() { if printf '%s\n' "$1" | grep -qF -- "$2"; then fail "did not expect '$2' in: $1"; fi; }
-refused() { if out=$("$@" 2>&1); then fail "should have been refused: $*"; fi; }
 
 step "help and version need no data folder"
 has "$(bibterm --help)" "bibliography"
@@ -131,20 +126,7 @@ refused bibterm config set key-file=/home/me/key
 
 step "PDFs are read in the background, and can be searched"
 bibterm config set lookup=off > /dev/null  # tests do not need the internet
-cat > paper.pdf <<'EOF'
-%PDF-1.4
-1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
-2 0 obj <</Type/Pages/Count 1/Kids[4 0 R]>> endobj
-3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj
-4 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents 5 0 R
-  /Annots[<</Type/Annot/Subtype/Text/Rect[9 9 20 20]/Contents(check this)>>]>> endobj
-5 0 obj <</Length 178>> stream
-BT /F1 20 Tf 50 700 Td (A Study of Wombats in the Wild) Tj
-/F1 10 Tf 0 -40 Td (Wombats produce cubes. Nobody expected that from an animal of this size.) Tj
-0 -20 Td (Page one ends here.) Tj ET
-endstream endobj
-trailer <</Root 1 0 R>>
-EOF
+make_pdf paper.pdf "A Study of Wombats in the Wild" "Wombats produce cubes. Nobody expected that from an animal of this size."
 has "$(bibterm add paper.pdf --tag animals)" "anonstudy  A Study of Wombats in the Wild"
 has "$(bibterm add paper.pdf)" "Already there"
 has "$(bibterm add paper.pdf --again)" "anonstudya"

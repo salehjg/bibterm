@@ -3,9 +3,8 @@
 A bibliography and file manager. An engine keeps your items, PDFs and notes; frontends only talk to it.
 Everything is built from source and needs nothing but the C library at run time.
 
-**Status:** early. It identifies PDFs, searches their text, and works on one machine, over ssh and offline. Backup and
-AI search are planned; see the [progress report](docs/plan-base/PROGRESS.md) and the
-[design](docs/plan-base/PLAN.md). Until backup exists, keep the originals of what you add.
+**Status:** early. It identifies PDFs, searches their text, works on one machine, over ssh and offline, and has backups. AI
+search is planned; see the [progress report](docs/plan-base/PROGRESS.md) and the [design](docs/plan-base/PLAN.md).
 
 ## Install
 
@@ -73,6 +72,18 @@ bibterm status            # connection, conflicts, and files that wait for sync
 
 This also works offline with files you opened before. If a file was changed on two devices, both versions are
 kept: `bibterm versions ITEM` shows them and `bibterm resolve ITEM` settles it.
+
+## Backup
+
+```
+bibterm backup /mnt/usb/bibterm --keep 10        # onto this machine, also from a server
+bibterm restore /mnt/usb/bibterm                 # into a new, empty data folder, on any machine
+bibterm check --repair-from /mnt/usb/bibterm     # gets damaged files back
+bibterm prune                                    # lists old versions of files, and asks before removing them
+bibterm export DIR                               # a readable tree with a .bib file
+```
+
+A backup has everything, including settings, types and history. Later ones only copy what is new.
 
 ## Use
 

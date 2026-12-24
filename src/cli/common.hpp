@@ -42,6 +42,7 @@ void edit_list(const std::string& ref, const std::string& path, const json& add,
 void add_item_commands(CLI::App& app);
 void add_record_commands(CLI::App& app);  // libraries, types, collections, saved searches, settings
 void add_file_commands(CLI::App& app);
+void add_maintenance_commands(CLI::App& app);
 void remind_of_changes();  // on standard error, if edited files wait for bibterm sync
 
 }  // namespace bt

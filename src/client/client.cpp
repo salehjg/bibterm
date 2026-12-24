@@ -140,15 +140,16 @@ json Client::call(const std::string& method, const json& params) {
     return answer();
 }
 
-std::string Client::upload(const fs::path& file) {
+json Client::send(const std::string& method, const json& params, const fs::path& file) {
     std::ifstream in(file, std::ios::binary);
     if (!in || fs::is_directory(file)) throw Error("not_found", "cannot read " + file.string());
-    channel_->send({{"jsonrpc", "2.0"}, {"id", ++next_id_}, {"method", "blob.put"}}, in, fs::file_size(file));
-    return answer().at("hash");
+    channel_->send({{"jsonrpc", "2.0"}, {"id", ++next_id_}, {"method", method}, {"params", params}}, in,
+                   fs::file_size(file));
+    return answer();
 }
 
-void Client::download(const std::string& hash, const fs::path& target) {
-    call("blob.get", {{"hash", hash}});
+json Client::receive(const std::string& method, const json& params, const fs::path& target) {
+    json result = call(method, params);
     fs::path temporary = target;
     temporary += ".part-" + new_id();
     Sha256 sum;
@@ -163,11 +164,12 @@ void Client::download(const std::string& hash, const fs::path& target) {
             throw Error("failed", "cannot write " + target.string());
         }
     }
-    if (sum.hex() != hash) {
+    if (result.at("hash") != sum.hex()) {
         fs::remove(temporary);
         throw Error("damaged", "this file is damaged on the server; run: bibterm check");
     }
     fs::rename(temporary, target);
+    return result;
 }
 
 }  // namespace bt

@@ -131,6 +131,11 @@ void Journal::rebuild() {
     catch_up();
 }
 
+void Journal::clear() {
+    FileLock lock(folder_ / "lock");
+    for (auto& file : journal_files(folder_)) fs::remove(file);
+}
+
 void Journal::read(const fs::path& folder,
                    const std::function<void(const Change*, const std::string&)>& visit) {
     for (auto& file : journal_files(folder)) {

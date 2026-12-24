@@ -10,6 +10,7 @@ class Journal : public Follower {
     Journal(fs::path folder, Database& db);
     void catch_up() override;
     void rebuild() override;  // the old journal is kept under another name
+    void clear();
 
     // Calls `visit` for each line in order: the change, or nullptr and the place of a damaged line.
     static void read(const fs::path& folder,

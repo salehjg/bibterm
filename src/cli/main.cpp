@@ -69,23 +69,8 @@ int main(int argc, char** argv) {
     add_item_commands(app);
     add_file_commands(app);
     add_record_commands(app);
+    add_maintenance_commands(app);
 
-    bool repair = false;
-    int exit_code = 0;
-    c = app.add_subcommand("check", "Look for damaged or missing data");
-    c->add_flag("--repair", repair, "Repair what can be repaired from the second copy");
-    c->callback([&] {
-        const json result = engine().call("check", {{"repair", repair}});
-        for (auto& p : result["problems"]) exit_code |= !p["repaired"].get<bool>();
-        if (!readable(result)) return;
-        for (auto& p : result["problems"])
-            std::cout << (p["repaired"] ? "repaired: " : "problem: ") << plain(p["problem"]) << "\n";
-        if (!result.contains("items")) return;
-        std::cout << "Checked " << result["items"] << " items and " << result["files"] << " files: "
-                  << (result["problems"].empty() ? "all good"
-                                                 : std::to_string(result["problems"].size()) + " problems")
-                  << "\n";
-    });
     app.add_subcommand("watch", "Show what any client changes, as it happens")->callback(watch);
     app.add_subcommand("reindex", "Rebuild the search index")->callback([&] { engine().call("reindex"); });
 
@@ -99,7 +84,7 @@ int main(int argc, char** argv) {
     try {
         app.parse(arguments);
         remind_of_changes();
-        return exit_code;
+        return 0;
     } catch (const CLI::ParseError& e) {
         return app.exit(e);
     } catch (const Error& e) {
