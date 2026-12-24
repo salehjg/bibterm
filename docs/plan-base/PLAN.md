@@ -250,9 +250,9 @@ A ──► B (laptop)
 
 You then choose one of these:
 
-- **Merge:** upload a merged file whose parents are B and C. For text, the client can prepare a
-  three-way merge in your editor.
-- **Pick one:** it becomes current, and the other stays in the history.
+- **Merge:** upload a merged file whose parents are B and C. For text, the engine merges changes to
+  different lines itself. Where both changed the same lines, you decide in your editor.
+- **Pick one:** its content becomes a new current version, and the other stays in the history.
 - **Keep both:** the second becomes a separate file on the same item.
 
 PDF annotations cannot be merged automatically. For PDFs the choices are to pick one, keep both, or
@@ -269,7 +269,11 @@ removes contents uploaded within the last day, so it cannot break an upload in p
 
 `bibterm note ITEM` does all three steps around your editor. Without a connection, changed files wait
 in the working folder and `bibterm status` lists them. A changed working copy is never deleted or
-replaced. If a connection drops after an upload, retrying does not create a duplicate.
+replaced. If a connection drops after an upload, retrying does not create a duplicate, because the ID of a
+version follows from its content and its parents.
+
+Offline, `open` and `note` use the copy from last time. Without a file name they choose the same file as
+they would online, or refuse if that is not known.
 
 Working copies are tied to the library's ID, not to a server name or path. After you restore onto
 another server, waiting edits still reach the right library. If the restored backup is older than the
@@ -294,7 +298,7 @@ files are streamed and not loaded into memory.
 
 The engine first sends a short marker, and the client skips anything before it. Text printed by a
 remote shell's startup files therefore cannot corrupt the stream. A `hello` call then checks the
-protocol version, lists the methods of this engine, and gives the device name used in the history. If the
+protocol version, lists the methods of this engine and the ID of its data, and gives the device name used in the history. If the
 data folder cannot be opened, the client gets the reason as the answer.
 
 **Rule: a frontend only displays things and passes on what the user does.** Search, import, conflict
@@ -308,7 +312,8 @@ can do, a GUI can do too.
 | Counts and completion: tags, types, years, libraries, collections, fields | `item.count` |
 | Forms for any item type; collections by path | `type.get`, `collection.find` |
 | Live updates when another client changes something | `changes.wait` |
-| Files, whole or in part, and their versions | `blob.put`, `blob.get`, `file.add`, `file.commit`, `file.resolve` |
+| Files, whole or in part, and their versions | `blob.put`, `blob.get`, `file.add`, `file.edit`, `file.commit` |
+| Settling a conflict | `file.pick`, `file.keep-both`, `file.merge` |
 | Previews and a reader: page images, text with positions, outline | `page.image`, `page.text`, `file.outline` |
 | Highlights and comments stored in a PDF | `file.annotations` |
 | Import with suggestions to accept or reject, and duplicates | `item.import`, `item.lookup`, `item.accept`, `item.duplicates` |
@@ -601,10 +606,10 @@ bibterm connect HOST | --local | --socket PATH    --data DIR
 bibterm add FILE|DOI|ARXIV|ISBN|BIB     --type --to COLLECTION --tag
 bibterm search QUERY                    --sort --json
 bibterm show | set | tag | rm ITEM
-bibterm attach | get | open | note ITEM
+bibterm attach | detach | rename | get | open | note ITEM
 bibterm count tag|type|year|field...    QUERY
-bibterm sync | status
-bibterm versions | resolve ITEM FILE    --pick N | --keep-both | --merge PATH
+bibterm sync | status                   --clean
+bibterm versions | resolve ITEM FILE    --pick ID | --keep-both | --merge PATH
 bibterm lib | coll | type | saved | config   ls, add, edit, rm
 bibterm bib QUERY -o refs.bib
 bibterm ai search | ask "QUESTION"        --in COLLECTION

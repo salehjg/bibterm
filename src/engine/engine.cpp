@@ -15,6 +15,13 @@ static void check_kind(const std::string& kind) {
     if (!kKinds.contains(kind)) throw Error("invalid", "unknown kind of record: " + kind);
 }
 
+// The setting with the ID of this data. It stays the same when the data moves, and nobody can change it.
+static const std::string kIdentity = "identity";
+
+static void check_changeable(const std::string& kind, const std::string& id) {
+    if (kind == "setting" && id == kIdentity) throw Error("invalid", "this setting cannot be changed");
+}
+
 static std::string string_at(const json& record, const char* name) {
     auto it = record.find(name);
     return it != record.end() && it->is_string() ? it->get<std::string>() : "";
@@ -52,6 +59,11 @@ Engine::Engine(const fs::path& data)
                 record["created"] = now();
                 db_.put(kind, record, "bibterm");
             }
+        transaction.commit();
+    }
+    if (!db_.get("setting", kIdentity)) {
+        Transaction transaction(db_.sql);
+        db_.put("setting", {{"id", kIdentity}, {"data", new_id()}, {"created", now()}}, "bibterm");
         transaction.commit();
     }
     if (journal_.last_change() > db_.last_change())  // e.g. an old copy of the database was put here
@@ -100,15 +112,6 @@ json Engine::rebuild(const fs::path& data) {
 
 // ---------- Writing ----------
 
-template <class F>
-auto Engine::write(F&& change) {
-    Transaction transaction(db_.sql);
-    auto result = change();
-    transaction.commit();
-    catch_up();
-    return result;
-}
-
 // The change is already saved here, so a problem must not make it look as if it had failed.
 void Engine::catch_up() {
     if (db_.sql.in_transaction()) return;  // not certain yet
@@ -128,9 +131,9 @@ json Engine::create(const std::string& kind, json record, const json& files) {
     check_kind(kind);
     if (!record.is_object()) throw Error("invalid", "a record must be a JSON object");
     return write([&] {
-        // Types, searches and settings are addressed by a name the user picks.
-        const bool named = kind == "type" || kind == "search" || kind == "setting";
-        if (!named || !record.contains("id")) record["id"] = new_id();
+        // Types, searches and settings have a name the user picks. For the rest, a client may pick a random
+        // ID so that it can safely repeat the request after a lost connection.
+        if (!record.contains("id")) record["id"] = new_id();
         const std::string id = string_at(record, "id");
         if (!is_slug(id))
             throw Error("invalid", "use lowercase letters, digits and dashes for the ID: " + id);
@@ -149,6 +152,7 @@ json Engine::edit(const std::string& kind, const std::string& ref, const json& c
     static const std::set<std::string> fixed{"id", "rev", "created", "modified", "files"};
     return write([&] {
         const json before = get(kind, ref);
+        check_changeable(kind, before["id"]);
         json record = before, conflicts = json::array();
         for (auto& change : changes) {
             const std::string path = string_at(change, "path");
@@ -186,6 +190,7 @@ json Engine::edit(const std::string& kind, const std::string& ref, const json& c
 void Engine::remove(const std::string& kind, const std::string& ref) {
     write([&] {
         const std::string id = find_id(kind, ref);
+        check_changeable(kind, id);
         auto used = [&](const std::string& other, const char* name) {
             if (!db_.find(other, "json_extract(json, '$." + std::string(name) + "') = ?", {id}).empty())
                 throw Error("conflict",
@@ -354,6 +359,8 @@ json Engine::history(const std::string& kind, const std::string& ref) {
     return out;
 }
 
+std::string Engine::identity() { return get("setting", kIdentity)["data"]; }
+
 json Engine::changes(int64_t after) {
     json out = json::array();
     for (auto& c : db_.changes(after, 1000)) {
@@ -367,6 +374,7 @@ json Engine::changes(int64_t after) {
 
 json Engine::undo(const std::string& kind, const std::string& ref) {
     return write([&] {
+        check_changeable(kind, ref);
         const json past = history(kind, ref);
         if (past.size() < 2 || past[past.size() - 2]["record"].is_null())
             throw Error("not_found", "there is nothing to undo");
@@ -458,24 +466,7 @@ json Engine::count(const std::string& query, const std::string& by) {
     return index_.count(parse(query), by);
 }
 
-// ---------- Files and BibTeX ----------
-
-json Engine::file_entry(const json& file) {
-    const std::string hash = string_at(file, "hash"), name = string_at(file, "name");
-    if (!files_.has(hash)) throw Error("not_found", "upload the file first: " + name);
-    if (name.empty()) throw Error("invalid", "a file needs a name");
-    json version{{"id", new_id()},           {"hash", hash},     {"size", fs::file_size(files_.path(hash))},
-                 {"parents", json::array()}, {"device", device}, {"time", now()}};
-    return {{"id", new_id()}, {"name", name}, {"role", file.value("role", "main")}, {"versions", {version}}};
-}
-
-json Engine::add_file(const std::string& ref, const json& file) {
-    return write([&] {
-        json item = get("item", ref);
-        item["files"].push_back(file_entry(file));
-        return save("item", item);
-    });
-}
+// ---------- BibTeX ----------
 
 json Engine::import_bibtex(const std::string& input, const json& defaults) {
     std::map<std::string, std::string> types;  // BibTeX entry type -> our type

@@ -38,7 +38,19 @@ class Engine {
     json collection(const std::string& library, const std::string& path, bool create);
     json type(const std::string& id);  // with everything it inherits
 
+    // Files (files.cpp). `file` is {"hash", "name", "role"}, and optionally an "id" chosen by the client.
     json add_file(const std::string& ref, const json& file);
+    // Adds a version made from `parents`. Returns {"item", "version"}. Safe to repeat.
+    json commit_file(const std::string& ref, const std::string& id, const std::string& hash,
+                     const json& parents);
+    json edit_file(const std::string& ref, const std::string& id,
+                   const json& change);  // name, role or remove
+    // Ways to settle a conflict: one version wins, the others become files of their own, or the client
+    // commits the text it gets here (after settling the marked places) with the returned parents.
+    json pick_version(const std::string& ref, const std::string& id, const std::string& version);
+    json keep_both(const std::string& ref, const std::string& id);
+    json merge_file(const std::string& ref, const std::string& id);
+
     json import_bibtex(const std::string& input, const json& defaults);
     std::string export_bibtex(const std::string& query);
 
@@ -46,11 +58,19 @@ class Engine {
     void reindex() { index_.rebuild(); }
 
     FileStore& files() { return files_; }
+    std::string identity();          // of the data, wherever it is
     std::string device = "unknown";  // recorded with every change
 
   private:
+    // Runs `change` as one transaction and brings the journal and the search index up to date.
     template <class F>
-    auto write(F&& change);
+    auto write(F&& change) {
+        Transaction transaction(db_.sql);
+        auto result = change();
+        transaction.commit();
+        catch_up();
+        return result;
+    }
     json save(const std::string& kind, json record);
     void validate(const std::string& kind, json& record);
     void validate_item(json& item);
@@ -59,6 +79,8 @@ class Engine {
     std::vector<std::string> with_children(const std::string& collection);
     std::string free_citekey(const std::string& wanted, const std::string& id);
     json file_entry(const json& file);
+    json new_version(const std::string& file, const std::string& hash, const json& parents);
+    json& file_of(json& item, const std::string& id);
     Query parse(const std::string& query);
     void catch_up();
 

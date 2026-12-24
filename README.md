@@ -3,7 +3,7 @@
 A bibliography and file manager. An engine keeps your items, PDFs and notes; frontends only talk to it.
 Everything is built from source and needs nothing but the C library at run time.
 
-**Status:** early. It works on one machine and over ssh. PDF recognition, backup and AI search are planned;
+**Status:** early. It works on one machine, over ssh and offline. PDF recognition, backup and AI search are planned;
 see the [progress report](docs/plan-base/PROGRESS.md) and the [design](docs/plan-base/PLAN.md). Until backup
 exists, keep the originals of what you add.
 
@@ -44,6 +44,18 @@ Host HOST
 
 Programs that stay connected can use a forwarded socket instead: run `bibterm-engine --listen PATH` on the
 server, forward it with `ssh -N -L LOCALPATH:PATH HOST`, and use `bibterm connect --socket LOCALPATH`.
+
+## Reading, annotating and notes
+
+```
+bibterm open ITEM         # opens a copy on this machine; annotate and save as usual
+bibterm sync              # uploads what you changed
+bibterm note ITEM         # edits a note in $EDITOR and uploads it
+bibterm status            # connection, conflicts, and files that wait for sync
+```
+
+This also works offline with files you opened before. If a file was changed on two devices, both versions are
+kept: `bibterm versions ITEM` shows them and `bibterm resolve ITEM` settles it.
 
 ## Use
 

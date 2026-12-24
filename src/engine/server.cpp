@@ -3,6 +3,7 @@
 #include <chrono>
 #include <fstream>
 #include <map>
+#include <optional>
 
 namespace bt {
 namespace {
@@ -11,7 +12,8 @@ struct Request {
     Engine& engine;
     Channel& channel;
     const json& params;
-    fs::path body = {};  // set by a handler whose answer includes a file
+    fs::path body = {};  // set by a handler whose answer includes a file, or a part of one
+    uint64_t offset = 0, length = 0;
 
     std::string str(const char* name) const { return params.at(name).get<std::string>(); }
     std::string str(const char* name, const char* fallback) const { return params.value(name, fallback); }
@@ -41,7 +43,10 @@ json get_blob(Request& r) {
     const std::string hash = r.str("hash");
     if (!r.engine.files().has(hash)) throw Error("not_found", "there is no such file");
     r.body = r.engine.files().path(hash);
-    return json::object();
+    const uint64_t size = fs::file_size(r.body);
+    r.offset = std::min(r.params.value("offset", uint64_t{0}), size);
+    r.length = std::min(r.params.value("length", size), size - r.offset);
+    return {{"size", size}};
 }
 
 using Handler = json (*)(Request&);
@@ -51,7 +56,10 @@ const std::map<std::string, Handler> kMethods{
          r.engine.device = r.str("device", "unknown");
          json methods = json::array();
          for (auto& [name, handler] : kMethods) methods.push_back(name);
-         return json{{"protocol", 1}, {"version", BIBTERM_VERSION}, {"methods", methods}};
+         return json{{"protocol", 1},
+                     {"version", BIBTERM_VERSION},
+                     {"data", r.engine.identity()},
+                     {"methods", methods}};
      }},
     {"changes.wait", wait_for_changes},
     {"record.get", [](Request& r) { return r.engine.get(r.str("kind"), r.str("id")); }},
@@ -83,6 +91,15 @@ const std::map<std::string, Handler> kMethods{
     {"blob.put", put_blob},
     {"blob.get", get_blob},
     {"file.add", [](Request& r) { return r.engine.add_file(r.str("item"), r.params.at("file")); }},
+    {"file.commit",
+     [](Request& r) {
+         return r.engine.commit_file(r.str("item"), r.str("file"), r.str("hash"), r.params.at("parents"));
+     }},
+    {"file.edit", [](Request& r) { return r.engine.edit_file(r.str("item"), r.str("file"), r.params); }},
+    {"file.pick",
+     [](Request& r) { return r.engine.pick_version(r.str("item"), r.str("file"), r.str("version")); }},
+    {"file.keep-both", [](Request& r) { return r.engine.keep_both(r.str("item"), r.str("file")); }},
+    {"file.merge", [](Request& r) { return r.engine.merge_file(r.str("item"), r.str("file")); }},
     {"bibtex.import",
      [](Request& r) {
          return r.engine.import_bibtex(r.str("text"), r.params.value("defaults", json::object()));
@@ -107,15 +124,14 @@ void serve(Channel& channel, const std::function<Engine&()>& engine) {
             answer["error"] = {
                 {"code", -32000}, {"message", what}, {"data", {{"code", code}, {"detail", data}}}};
         };
-        fs::path body;
+        std::optional<Request> request;
         try {
             const std::string method = message->value("method", "");
             const json params = message->value("params", json::object());
             auto handler = kMethods.find(method);
             if (handler == kMethods.end()) throw Error("invalid", "unknown method: " + method);
-            Request request{engine(), channel, params};
-            answer["result"] = handler->second(request);
-            body = request.body;
+            request.emplace(Request{engine(), channel, params});
+            answer["result"] = handler->second(*request);
         } catch (const Error& e) {
             fail(e.code, e.what(), e.data);
         } catch (const json::exception& e) {
@@ -123,11 +139,12 @@ void serve(Channel& channel, const std::function<Engine&()>& engine) {
         } catch (const std::exception& e) {
             fail("failed", e.what());
         }
-        if (body.empty()) {
+        if (answer.contains("error") || !request || request->body.empty()) {
             channel.send(answer);
         } else {
-            std::ifstream in(body, std::ios::binary);
-            channel.send(answer, in, fs::file_size(body));
+            std::ifstream in(request->body, std::ios::binary);
+            in.seekg(static_cast<std::streamoff>(request->offset));
+            channel.send(answer, in, request->length);
         }
     }
 }

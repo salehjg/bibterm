@@ -36,6 +36,7 @@ class Sha256 {
     std::unique_ptr<Context> context_;
 };
 std::string sha256(std::string_view data);
+std::string sha256_of_file(const fs::path& path);
 
 std::string new_id();            // 16 random characters, safe as a file name anywhere
 bool is_slug(std::string_view);  // lowercase letters, digits and dashes

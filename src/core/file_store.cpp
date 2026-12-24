@@ -20,13 +20,7 @@ fs::path FileStore::path(const std::string& hash) const {
 bool FileStore::has(const std::string& hash) const { return fs::exists(path(hash)); }
 
 bool FileStore::intact(const std::string& hash) const {
-    std::ifstream in(path(hash), std::ios::binary);
-    if (!in) return false;
-    Sha256 sum;
-    std::string buffer(1 << 18, '\0');
-    while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount())
-        sum.update({buffer.data(), static_cast<size_t>(in.gcount())});
-    return sum.hex() == hash;
+    return has(hash) && sha256_of_file(path(hash)) == hash;
 }
 
 FileStore::Writer::Writer(const FileStore& store)

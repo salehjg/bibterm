@@ -2,8 +2,8 @@
 
 Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
 
-**Status: M1 and M2 are done.** bibterm works on one machine and from other machines over ssh. Next is M3:
-notes, file versions, conflicts and working offline.
+**Status: M1, M2 and M3 are done.** bibterm works on one machine and from other machines over ssh, also with
+notes, file versions, conflicts and edits made offline. Next is M4: reading PDFs and looking up metadata.
 
 ## Milestones
 
@@ -11,13 +11,38 @@ notes, file versions, conflicts and working offline.
 |---|---|---|
 | M0 | Research and design document | Done |
 | M1 | Build and local core: database, files, journal, types, collections, search, BibTeX, CLI | Done |
-| M2 | Remote use over ssh and the forwarded socket | Done, tested against an ssh server on this laptop |
-| M3 | Versions, conflicts, notes, working copies, offline queue | Not started |
+| M2 | Remote use over ssh and the forwarded socket | Done |
+| M3 | Versions, conflicts, notes, working copies, offline queue | Done |
 | M4 | PDF reading and metadata lookup | Not started |
 | M5 | Backup, restore, check, prune | Not started |
 | M6 | Search by meaning, questions, summaries, tags | Not started |
 | M7 | Migration from Zotero and Papis | Not started |
 | M8 | GUI | Not started, planned separately |
+
+## M3: what was checked
+
+Two devices share one library, and the engine is switched off to play "offline". The same test also ran with
+a **real server over a real network**, through ssh.
+
+| Situation from section 5 of the plan | Result |
+|---|---|
+| Two clients edit different fields, or the same field | Both saved; or a conflict that shows both values |
+| Two devices edit the same note in different places | Two versions, flagged; `resolve` combines them without asking |
+| Both change the same line | Both texts are marked in the editor. The marked text cannot be uploaded by accident |
+| A PDF is annotated offline while the server copy changes | Two versions, flagged. The local copy is not replaced |
+| Pick one, keep both | No version disappears, and undo works |
+| A note written offline, also a new one | Waits, and `sync` uploads it |
+| The file was removed while somebody edited it | The upload is refused with the place of the copy. After `undo` it works |
+| An upload is repeated after a lost connection | No duplicate |
+| An edit based on a version the server does not know, as after restoring an old backup | Kept as a separate version, flagged |
+| The engine is killed during a write, ssh drops during an upload | Nothing confirmed is lost, and no partial file stays, also on the real server |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
+
+With the real server, a command takes 0.14 s without a shared ssh connection. A 100 MB file takes 1.2 s each
+way; plain ssh needs 1.1 s.
+
+The tests found one real mistake, now fixed: offline, `note` could open another note than online if an item has
+several.
 
 ## M2: what was checked
 
@@ -52,7 +77,7 @@ A real network adds its own delay to these.
 
 ## M1: what was checked
 
-`ctest --test-dir build -j8` runs all of this and M2 in 15 seconds, except the first and the last three rows.
+`ctest --test-dir build -j8` runs all of this, M2 and M3 in about 15 seconds, except the first and the last three rows.
 
 | Check | Result |
 |---|---|
@@ -134,7 +159,7 @@ through doi.org, Open Library and Crossref.
 
 ## Not tested yet
 
-- A second real machine, and a slow or unstable network. The ssh server in the tests runs on this laptop.
+- A slow or unstable network. The real server is close and fast.
 - Power loss. The tests stop programs, not the computer.
 - Building on ARM. macOS and Windows come later.
 - Books with ISBNs, and text recognition for scanned pages.
@@ -148,4 +173,4 @@ Nothing.
 
 ## Next step
 
-M3: notes, several versions of a file, conflicts, working copies and the offline queue.
+M4: reading PDFs, looking up their metadata, and searching their text.

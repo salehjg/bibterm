@@ -7,9 +7,6 @@
 
 namespace bt {
 
-// Versions of a file that no other version replaces. More than one means a conflict.
-std::vector<json> current_versions(const json& file);
-
 class SearchIndex : public Follower {
   public:
     SearchIndex(const fs::path& path, Database& db, const FileStore& files);

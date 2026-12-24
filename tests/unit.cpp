@@ -13,6 +13,7 @@
 #include <sstream>
 
 #include "core/bibtex.hpp"
+#include "core/versions.hpp"
 #include "engine/engine.hpp"
 #include "engine/server.hpp"
 
@@ -369,6 +370,158 @@ TEST_CASE("BibTeX import and export through the engine") {
     CHECK(read_bibtex(e.export_bibtex("")).entries.size() == 5);
 }
 
+// ---------- Versions ----------
+
+TEST_CASE("texts are merged line by line") {
+    const std::string base = "one\ntwo\nthree\nfour\nfive\n";
+    auto clean = [&](const std::string& ours, const std::string& theirs, const std::string& expected) {
+        const Merged m = merge(base, ours, theirs, "A", "B");
+        CHECK(m.conflicts == 0);
+        CHECK(m.text == expected);
+        CHECK(merge(base, theirs, ours, "B", "A").text == expected);
+    };
+    clean(base, base, base);
+    clean("one\nTWO\nthree\nfour\nfive\n", base, "one\nTWO\nthree\nfour\nfive\n");
+    clean("one\nTWO\nthree\nfour\nfive\n", "one\ntwo\nthree\nfour\nFIVE", "one\nTWO\nthree\nfour\nFIVE");
+    clean("zero\n" + base, base + "six\n", "zero\n" + base + "six\n");
+    clean("one\nthree\nfour\nfive\n", "one\ntwo\nthree\nfour\n", "one\nthree\nfour\n");
+    clean("same\n", "same\n", "same\n");
+    clean("", base, "");
+
+    const Merged m = merge(base, "one\nA\nthree\nfour\nfive\n", "one\nB\nthree\nfour\nfive!\n", "x", "y");
+    CHECK(m.conflicts == 1);
+    CHECK(m.text == "one\n<<<<<<< x\nA\n=======\nB\n>>>>>>> y\nthree\nfour\nfive!\n");
+    CHECK(merge("", "a", "b", "x", "y").text == "<<<<<<< x\na\n=======\nb\n>>>>>>> y\n");
+    CHECK(merge("", "a", "", "x", "y").text == "a");
+
+    std::string large;  // too large to compare line by line: still nothing is lost
+    for (int i = 0; i < 9000; ++i) large += std::to_string(i * 7919 % 9001) + "\n";
+    const Merged big =
+        merge(large, "x\n" + large.substr(20000) + "y\n", "z\n" + large.substr(0, 20000), "x", "y");
+    for (auto part : {"x\n", "y\n", "z\n"}) CHECK(big.text.find(part) != std::string::npos);
+}
+
+TEST_CASE("versions of a file") {
+    Folder folder;
+    Engine laptop(folder), desktop(folder);
+    laptop.device = "laptop";
+    desktop.device = "desktop";
+    make(laptop, "Item", {{"citekey", "k"}});
+    const json file{
+        {"id", "file1"}, {"hash", store(laptop, "A\nb\nC\n")}, {"name", "n.md"}, {"role", "note"}};
+    const json first = laptop.add_file("k", file);
+    CHECK(laptop.add_file("k", file) == first);  // repeated after a lost connection
+    const std::string a = first["files"][0]["versions"][0]["id"];
+    CHECK(laptop.add_file("k", {{"hash", file["hash"]}, {"name", "n.md"}})["files"][1]["name"] == "n (2).md");
+    CHECK(laptop.edit_file("k", laptop.get("item", "k")["files"][1]["id"], {{"remove", true}})["files"] ==
+          first["files"]);
+    auto current = [&] { return current_versions(laptop.get("item", "k")["files"][0]); };
+    auto commit = [&](Engine& e, const std::string& text, const json& parents) -> std::string {
+        return e.commit_file("k", "file1", store(e, text), parents)["version"];
+    };
+
+    const std::string b = commit(laptop, "A1\nb\nC\n", {a});
+    CHECK(commit(laptop, "A1\nb\nC\n", {a}) == b);
+    CHECK(commit(desktop, "A1\nb\nC\n", {a}) == b);  // the same edit on another device
+    CHECK(commit(desktop, "A1\nb\nC\n", {b}) == b);  // no change
+    CHECK(current().size() == 1);
+    CHECK(laptop.search("is:conflict", "title", 1, 0)["total"] == 0);
+
+    const std::string c = commit(desktop, "A\nb\nC2\n", {a});
+    CHECK(current().size() == 2);
+    CHECK(laptop.search("is:conflict", "title", 1, 0)["total"] == 1);
+    CHECK(laptop.search("note:A1", "title", 1, 0)["total"] == 1);  // both versions can be found
+    CHECK(laptop.search("note:C2", "title", 1, 0)["total"] == 1);
+    const json item = laptop.get("item", "k");
+
+    SUBCASE("merge") {
+        const json merged = laptop.merge_file("k", "file1");
+        CHECK(merged["text"] == "A1\nb\nC2\n");
+        CHECK(merged["conflicts"] == 0);
+        commit(laptop, merged["text"], merged["parents"]);
+        CHECK(current().size() == 1);
+        CHECK(laptop.get("item", "k")["files"][0]["versions"].size() == 4);
+    }
+    SUBCASE("a merge with the same content as one side still settles it") {
+        const std::string d = commit(laptop, "A1\nb\nC\n", {b, c});
+        CHECK(d != b);
+        CHECK(current().size() == 1);
+    }
+    SUBCASE("pick one") {
+        laptop.pick_version("k", "file1", c);
+        CHECK(current().size() == 1);
+        CHECK(read_file(laptop.files().path(current()[0]["hash"])) == "A\nb\nC2\n");
+        const json before = laptop.get("item", "k");
+        CHECK(laptop.pick_version("k", "file1", current()[0]["id"]) == before);
+        laptop.pick_version("k", "file1", a);  // back to an old version, without a conflict
+        CHECK(read_file(laptop.files().path(current()[0]["hash"])) == "A\nb\nC\n");
+        CHECK(laptop.undo("item", "k")["files"] == before["files"]);
+    }
+    SUBCASE("keep both, with their histories") {
+        const std::string c2 = commit(desktop, "A\nb\nC3\n", {c});
+        const json files = laptop.keep_both("k", "file1")["files"];
+        REQUIRE(files.size() == 2);
+        CHECK(files[0]["versions"].size() == 2);
+        CHECK(files[1]["versions"].size() == 3);
+        CHECK(files[1]["name"] == "n (desktop).md");
+        CHECK(current_versions(files[0])[0]["id"] == b);
+        CHECK(current_versions(files[1])[0]["id"] == c2);
+        // Somebody still has a copy made from what is now in the other file.
+        commit(desktop, "late", {c2});
+        CHECK(current().size() == 2);
+    }
+    SUBCASE("made from a version that is unknown here, as after restoring an old backup") {
+        laptop.pick_version("k", "file1", b);
+        commit(laptop, "from the future", {"never-seen"});
+        CHECK(current().size() == 2);
+    }
+    SUBCASE("three at once") {
+        commit(laptop, "A\nB3\nC\n", {a});
+        CHECK(current().size() == 3);
+        for (int left = 2; left > 0; --left) {
+            const json merged = laptop.merge_file("k", "file1");
+            commit(laptop, merged["text"], merged["parents"]);
+            CHECK(current().size() == static_cast<size_t>(left));
+        }
+        CHECK(laptop.search("note:A1", "title", 1, 0)["total"] == 1);
+        laptop.undo("item", "k");
+        laptop.undo("item", "k");
+        CHECK(laptop.keep_both("k", "file1")["files"].size() >= 1);
+    }
+    SUBCASE("only text is merged") {
+        commit(laptop, std::string("PDF\0x", 5), {b});
+        CHECK(code_of([&] { laptop.merge_file("k", "file1"); }) == "invalid");
+    }
+    CHECK(code_of([&] {
+              commit(laptop, "x", {a});
+              laptop.commit_file("k", "nope", store(laptop, "x"), {a});
+          }) == "not_found");
+    CHECK(code_of([&] { laptop.commit_file("k", "file1", sha256("not uploaded"), {a}); }) == "not_found");
+    CHECK(code_of([&] { laptop.edit_file("k", "file1", {{"name", "../x"}}); }) == "invalid");
+    CHECK(laptop.edit_file("k", "file1", {{"name", "new.md"}})["files"][0]["name"] == "new.md");
+    CHECK(laptop.edit_file("k", "file1", {{"remove", true}})["files"].size() <
+          laptop.undo("item", "k")["files"].size());
+    CHECK(laptop.check(false)["problems"].empty());
+}
+
+TEST_CASE("the data keeps its identity") {
+    Folder folder;
+    std::string id;
+    {
+        Engine e(folder);
+        id = e.identity();
+        CHECK(is_slug(id));
+        CHECK(code_of([&] {
+                  e.edit("setting", "identity",
+                         json::array({{{"path", "/data"}, {"old", id}, {"new", "x"}}}));
+              }) == "invalid");
+        CHECK(code_of([&] { e.remove("setting", "identity"); }) == "invalid");
+    }
+    fs::remove(folder.path / "bibterm.db");
+    Engine::rebuild(folder);
+    CHECK(Engine(folder).identity() == id);
+}
+
 // ---------- Files and portability ----------
 
 TEST_CASE("files are stored once and an unfinished upload leaves nothing") {
@@ -396,7 +549,8 @@ TEST_CASE("the data folder works after moving and does not know where it was") {
         Engine e(first);
         hash = store(e, "pdf");
         make(e, "Moved", {{"citekey", "m"}});
-        e.add_file("m", {{"hash", hash}, {"name", "a/b: c?.pdf"}});
+        e.add_file("m", {{"hash", hash}, {"name", "b: c?.pdf"}});
+        CHECK(code_of([&] { e.add_file("m", {{"hash", hash}, {"name", "a/b.pdf"}}); }) == "invalid");
     }
     fs::rename(first.path, second.path);
     Engine e(second);
@@ -838,6 +992,9 @@ TEST_CASE("the protocol copes with noise, unknown methods and unread files") {
     std::string back;
     channel.read_body([&](std::string_view piece) { back += piece; });
     CHECK(back == big);
+    CHECK(ask("blob.get", {{"hash", hash}, {"offset", big.size() - 5}, {"length", 100}})["result"]["size"] ==
+          big.size());
+    CHECK(channel.body_size() == 5);                              // a part, at most until the end
     CHECK(ask("blob.get", {{"hash", hash}}).contains("result"));  // not reading the body is fine too
     const json made =
         ask("record.create", {{"kind", "item"}, {"record", {{"fields", {{"title", "bad \xff byte"}}}}}});

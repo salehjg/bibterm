@@ -4,19 +4,11 @@
 #include <map>
 #include <set>
 
+#include "core/versions.hpp"
+
 namespace bt {
 
 static constexpr int kVersion = 1;  // raise it when the tables below change; the index is then rebuilt
-
-std::vector<json> current_versions(const json& file) {
-    std::set<std::string> replaced;
-    for (auto& version : file.at("versions"))
-        for (auto& parent : version.at("parents")) replaced.insert(parent);
-    std::vector<json> out;
-    for (auto& version : file.at("versions"))
-        if (!replaced.contains(version.at("id"))) out.push_back(version);
-    return out;
-}
 
 static std::unique_ptr<Sqlite> open_index(const fs::path& path) {
     auto sql = std::make_unique<Sqlite>(path, false);

@@ -68,10 +68,12 @@ for client in 1 2 3 4 5 6; do
     done &
     helpers="${helpers:-} $!"
 done
-for i in $(seq 150); do
-    sleep 0.02
+killed= stop=$(($(date +%s) + 20))
+touch confirmed
+while { [ ${#killed} -lt 40 ] || [ "$(wc -l < confirmed)" -lt 40 ]; } && [ "$(date +%s)" -lt $stop ]; do
+    [ "$(wc -l < confirmed)" -ge 40 ] || sleep 0.0$(shuf -i 1-5 -n 1)  # give a slow build a chance
     # The engines of this test only: their command line has its data folder in it.
-    pid=$(pgrep -f "bibterm-engine --stdio --data $work" | shuf -n 1) && kill -9 $pid 2> /dev/null && killed="${killed:-}x"
+    pkill -9 -f "bibterm-engine --stdio --data $work" && killed=${killed}x
 done
 touch enough
 wait $helpers || true
@@ -79,7 +81,7 @@ helpers=
 bibterm --json ls --limit -1 > all.json
 while read -r key; do grep -q "\"$key\"" all.json || fail "$key was confirmed and is lost"; done < confirmed
 echo "  $(wc -l < confirmed) confirmed items, ${#killed} engines killed"
-[ "$(wc -l < confirmed)" -gt 20 ] && [ ${#killed} -gt 5 ] || fail "too little happened"
+[ "$(wc -l < confirmed)" -ge 40 ] && [ ${#killed} -ge 40 ] || fail "too little happened"
 has "$(bibterm check)" "all good"
 
 step "one client sees what another does"

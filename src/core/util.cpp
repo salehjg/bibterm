@@ -47,6 +47,16 @@ std::string sha256(std::string_view data) {
     return sum.hex();
 }
 
+std::string sha256_of_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) fail_errno("cannot read " + path.string());
+    Sha256 sum;
+    std::string buffer(1 << 18, '\0');
+    while (in.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) || in.gcount())
+        sum.update({buffer.data(), static_cast<size_t>(in.gcount())});
+    return sum.hex();
+}
+
 std::string new_id() {
     std::random_device random;  // the system's random source, so IDs from two machines do not collide
     std::string id;
