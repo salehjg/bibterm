@@ -47,7 +47,7 @@ Response http_get(const std::string& url, const Headers& headers) {
     std::string path;
     httplib::Client client = client_for(url, path);
     client.set_follow_location(true);
-    client.set_read_timeout(25);
+    client.set_read_timeout(longest_wait);
     // Crossref allows one search per second. To be refused would cost more time than to wait for that.
     static std::chrono::steady_clock::time_point next_search;
     if (url.starts_with("https://api.crossref.org/works?")) {
@@ -56,9 +56,12 @@ Response http_get(const std::string& url, const Headers& headers) {
     }
     Response out;
     for (int attempt = 1; attempt <= 3; ++attempt) {
+        const auto start = std::chrono::steady_clock::now();
         const auto result = client.Get(path, with_defaults(headers));
         out = result ? Response{result->status, result->body} : Response{};
         if (out.status != 0 && out.status != 429 && out.status < 500) break;
+        // Who is that slow will not be faster the next time, and somebody is waiting.
+        if (std::chrono::steady_clock::now() - start > longest_wait / 2) break;
         if (attempt < 3)
             std::this_thread::sleep_for(std::chrono::seconds(out.status == 429 ? 4 * attempt : 1));
     }

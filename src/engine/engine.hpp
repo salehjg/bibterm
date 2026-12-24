@@ -114,8 +114,9 @@ class Engine {
     Documents& documents() { return documents_; }
     Fetch fetch = http_get;  // tests replace these two
     Post post = http_post;
-    std::string identity();          // of the data, wherever it is
-    std::string device = "unknown";  // recorded with every change
+    std::chrono::milliseconds patience = std::chrono::seconds(30);  // for a lookup that somebody waits for
+    std::string identity();                                         // of the data, wherever it is
+    std::string device = "unknown";                                 // recorded with every change
 
   private:
     // Runs `change` as one transaction and brings the journal and the search index up to date.
@@ -139,8 +140,9 @@ class Engine {
     json& file_of(json& item, const std::string& id);
     Query parse(const std::string& query);
     std::string languages();
-    // One lookup may ask the services for the same thing several times. This remembers the answers.
-    Fetch remembering();
+    // One lookup may ask the services for the same thing several times. This remembers the answers. In a
+    // hurry, it asks nothing more after a while; then the lookup is tried again in the background.
+    Fetch remembering(bool in_a_hurry = false);
     Identified identify(const std::string& hash, const std::string& name, std::string& title,
                         const Fetch& services, bool with_ai = false);
     std::optional<Ai> ai(const std::string& kind);  // "ai" or "embedding"; nothing if it is not set up

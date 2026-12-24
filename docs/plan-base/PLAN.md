@@ -378,7 +378,8 @@ adds search by meaning.
    cannot take the engine down.
 2. **Collect clues.** arXiv ID, DOIs in the metadata, text and links, and ISBNs. An ISBN counts only if
    it is labelled "ISBN" and its check digit is right.
-3. **Look up each ID** at doi.org, or Open Library for ISBNs.
+3. **Look up each ID** at doi.org, or Open Library for ISBNs. arXiv papers are looked up at DataCite, which has the
+   same records and is much faster. If one of the two does not answer, the other is asked.
 4. **If no ID passes, search by title** in Crossref and DataCite. The title is taken from the largest
    text on the first pages, ignoring rotated text such as arXiv's side stamp. Up to three candidates are
    tried, because the largest text can be the name of the journal.
@@ -422,7 +423,8 @@ I tested this on random open-access PDFs from OpenAlex with known DOIs, in many 
 - **Perfect automatic results are not possible**, because about half of such files do not contain their own
   DOI anywhere. The goal is therefore: never apply a wrong record silently, and ask quickly when unsure.
 
-If a service does not answer, the item is added anyway and looked up again in the background, at most once an
+**Nobody waits long.** A request that takes 20 seconds is given up and not repeated, and after 30 seconds no more are
+made. If a service does not answer, the item is added anyway and looked up again in the background, at most once an
 hour. The test program is part of the project (`lookup_test`), so a change that lowers the score is noticed.
 You can also run it on your own library.
 
@@ -781,6 +783,7 @@ list and adds only what is special about it:
 | Choosing a collection; suggestions; the help | Take the current line |
 
 - **It never waits for the engine.** Requests run beside it, and a newer search replaces one that has not started.
+  What asks services on the internet has a connection of its own, and the top line shows it until it is done.
 - **It follows changes by others.** A second connection reports them, and the cursor stays on its line.
 - **Everything else is a command away:** `:` runs any `bibterm` command, with `%` for the current item.
 

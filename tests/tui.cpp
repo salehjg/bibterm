@@ -22,6 +22,8 @@ struct Terminal {
     json connection;
     std::unique_ptr<Client> client;
     std::deque<std::pair<std::string, Job>> jobs;
+    std::deque<Job> slow_jobs;
+    bool hold = false;  // the slow ones wait
     std::vector<std::string> shown, copied;
     bool ended = false;
     std::unique_ptr<App> app;
@@ -69,6 +71,7 @@ struct Terminal {
             if (!tag.empty()) std::erase_if(jobs, [&](auto& waiting) { return waiting.first == tag; });
             jobs.emplace_back(tag, std::move(job));
         };
+        outside.work_slowly = [this](Job job) { slow_jobs.push_back(std::move(job)); };
         outside.on_terminal = [](Done action) { action(); };
         outside.copy = [this](const std::string& text) { copied.push_back(text); };
         outside.show = [this](const std::string& what) { shown.push_back(what); };
@@ -82,6 +85,12 @@ struct Terminal {
             jobs.pop_front();
             app->perform(client, connection, job)();
         }
+        if (slow_jobs.empty() || hold) return;
+        const Done done = app->perform(client, connection, slow_jobs.front());
+        slow_jobs.pop_front();
+        app->finished();
+        done();
+        finish_jobs();
     }
     // Returns the screen after these keys.
     std::string press(const std::string& keys, const std::vector<Event>& then = {}) {
@@ -293,6 +302,32 @@ TEST_CASE("items are changed with the keyboard") {
     CHECK(has(t.press("i"), "does nothing here") == false);
     CHECK_FALSE(t.ended);
     t.press("qq");
+    CHECK(t.ended);
+}
+
+TEST_CASE("slow work does not hold up the rest") {
+    Terminal t;
+    t.add("First", "A", {{"doi", "10.1000/cited"}});
+    t.add("Second", "A");
+    t.start();
+    std::ofstream(t.folder.path / "refs.bib") << "@book{x, title={From a file}}";
+    t.hold = true;
+    std::string screen = t.press("la" + (t.folder.path / "refs.bib").string(), {kEnter});
+    CHECK(has(screen, "Adding refs.bib …"));
+    CHECK(has(t.press("/first", {kEnter}), "1/1"));
+    CHECK(has(t.press("c"), "Adding refs.bib … and 1 more"));
+    CHECK(has(t.press("a"), "Still loading"));
+    t.press("h");
+    screen = t.press("q");
+    INFO(screen);
+    CHECK(has(screen, "Not finished yet: Adding refs.bib. Quit anyway? y/n"));
+    t.press("n");
+    CHECK_FALSE(t.ended);
+    t.hold = false;
+    t.finish_jobs();
+    CHECK_FALSE(has(t.screen(), "Adding refs.bib …"));
+    CHECK(has(t.press("", {kEscape}), "From a file"));
+    t.press("q");
     CHECK(t.ended);
 }
 

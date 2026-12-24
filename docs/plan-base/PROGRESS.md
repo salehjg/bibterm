@@ -20,6 +20,19 @@ finds the works that cite an item, and has a full-screen frontend beside the com
 | M7 | Migration from Zotero and Papis | Done |
 | M8 | Full-screen frontend in the terminal; works that cite an item | Done |
 
+## After M8
+
+**Adding a PDF from arXiv could take more than 2 minutes** (reported by the user). doi.org sends arXiv's IDs to a service
+that then took 31 to 54 seconds, while bibterm gave up after 25 and tried three times. In the full-screen frontend,
+nothing else worked in the meantime.
+
+| Check | Before | Now |
+|---|---|---|
+| Adding this PDF | 133 s | 0.5 s |
+| The records of 8 arXiv papers from both sources | | Identical |
+| A service that does not answer | Asked three times | Asked once, then the other source; after 30 s the item is added and identified in the background |
+| Other keys while something is looked up | Waited | Work; the top line shows what is not finished |
+
 ## M8: what was checked
 
 | Check | Result |

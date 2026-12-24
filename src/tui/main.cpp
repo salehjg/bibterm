@@ -124,7 +124,7 @@ int main(int argc, char** argv) {
         screen.TrackMouse(false);  // so that text can be selected as usual
         screen.ForceHandleCtrlC(false);
         screen.ForceHandleCtrlZ(false);
-        Queue queue;
+        Queue queue, slow_queue;
         Mailbox mailbox(screen);
         const auto on_terminal = [&](const Done& action) {
             mailbox.close();
@@ -132,6 +132,7 @@ int main(int argc, char** argv) {
         };
         Outside outside;
         outside.work = [&](const std::string& tag, Job job) { queue.add(tag, std::move(job)); };
+        outside.work_slowly = [&](Job job) { slow_queue.add("", std::move(job)); };
         outside.on_terminal = on_terminal;
         outside.copy = copy_to_clipboard;
         outside.show = [](const std::string& what) { start("xdg-open", what); };
@@ -144,6 +145,16 @@ int main(int argc, char** argv) {
 
         std::thread([&] {
             for (;;) mailbox.put(app.perform(client, connection, queue.next()));
+        }).detach();
+        std::thread([&] {
+            std::unique_ptr<Client> another;
+            for (;;) {
+                const Done done = app.perform(another, connection, slow_queue.next());
+                mailbox.put([&app, done] {
+                    app.finished();
+                    done();
+                });
+            }
         }).detach();
         std::thread([&] {  // what other clients change
             std::unique_ptr<Client> watching;

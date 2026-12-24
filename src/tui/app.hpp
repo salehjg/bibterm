@@ -3,6 +3,7 @@
 // messages and input. It knows nothing about terminals and threads; main.cpp has these, and tests replace
 // them.
 
+#include <deque>
 #include <ftxui/component/component_base.hpp>
 
 #include "client/client.hpp"
@@ -16,6 +17,8 @@ using Job = std::function<Done(Client&)>;  // runs beside it, because the engine
 struct Outside {
     // A job with a tag replaces a waiting one with the same tag.
     std::function<void(const std::string& tag, Job)> work;
+    // For jobs that take long. They have a connection of their own, and App::finished is called after each.
+    std::function<void(Job)> work_slowly;
     std::function<void(Done)> on_terminal;         // for programs that need the terminal, such as an editor
     std::function<void(const std::string&)> copy;  // to the clipboard
     std::function<void(const std::string&)> show;  // a file or web page, in its usual program
@@ -43,6 +46,10 @@ class App {
     Done perform(std::unique_ptr<Client>& client, const json& connection, const Job& job);
 
     void work(const std::string& tag, Job job) { outside_.work(tag, std::move(job)); }
+    // For what asks services on the internet. Everything else goes on; the top line shows `what` until it is
+    // done.
+    void work_slowly(const std::string& what, Job job);
+    void finished() { running_.pop_front(); }
     void on_terminal(Done action);
     void copy(const std::string& text) { outside_.copy(text); }
     void show(const std::string& what) { outside_.show(what); }
@@ -57,6 +64,7 @@ class App {
     void focus_items() { on_the_left_ = false; }
     void open(std::shared_ptr<List> list);  // on top of the others
     void close();                           // back to the one below
+    void close(const List& list);           // if it is still open
     void changed();                         // something in the data is different now
     List& list();                           // where the keys go
     void show_waiting(size_t files) { waiting_ = files; }
@@ -73,7 +81,8 @@ class App {
     std::vector<std::shared_ptr<List>> opened_;        // on top of the items
     bool on_the_left_ = true, from_the_left_ = false;  // where the keys go, and went before a list was opened
     Place place_;
-    size_t waiting_ = 0;  // edited files that are not uploaded
+    size_t waiting_ = 0;               // edited files that are not uploaded
+    std::deque<std::string> running_;  // slow jobs, in their order
 
     std::string message_, label_, typed_;
     bool problem_ = false;

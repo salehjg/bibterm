@@ -45,11 +45,14 @@ static json first_pages(Documents& documents, const std::string& hash, const std
     return document;
 }
 
-Fetch Engine::remembering() {
-    return [this, answers = std::make_shared<std::map<std::string, Response>>()](const std::string& url,
-                                                                                 const Headers& headers) {
+Fetch Engine::remembering(bool in_a_hurry) {
+    using Clock = std::chrono::steady_clock;
+    return [this, end = in_a_hurry ? Clock::now() + patience : Clock::time_point::max(),
+            answers = std::make_shared<std::map<std::string, Response>>()](const std::string& url,
+                                                                           const Headers& headers) {
         const auto known = answers->find(url);
         if (known != answers->end()) return known->second;
+        if (Clock::now() > end) return Response{};
         const Response answer = fetch(url, headers);
         if (answer.status == 200 || answer.status == 404) answers->emplace(url, answer);
         return answer;
@@ -219,7 +222,7 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
                     return {{"status", "exists"}, {"item", placed(other, defaults)}};
         attached.push_back(file);
         title = fs::path(name).stem();
-        found = identify(hash, name, title, fetch);
+        found = identify(hash, name, title, remembering(true));
     } else {
         const std::string text = source.value("id", "");
         const json offered = source.value("record", json());  // from a list of citations

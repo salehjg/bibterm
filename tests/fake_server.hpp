@@ -46,6 +46,10 @@ class FakeServer {
                 stream(model, out);
             }
         });
+        server_.Get("/slow", [this](const httplib::Request&, httplib::Response&) {
+            ++slow;
+            std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        });
         server_.Get("/works", [this](const httplib::Request& r, httplib::Response& out) {
             if (allowed(r, out)) out.set_content(citations(r).dump(), "application/json");
         });
@@ -72,6 +76,7 @@ class FakeServer {
     json last;                      // the last request for an answer
     std::atomic<int> embedded = 0;  // texts
     std::atomic<int> pieces = 0;    // of answers, sent
+    std::atomic<int> slow = 0;      // requests for an answer that takes long
 
   private:
     bool allowed(const httplib::Request& r, httplib::Response& out) {

@@ -57,7 +57,7 @@ class Lookup {
     std::vector<json> search(const std::string& title);
 
     Fetch fetch_;
-    bool complete_ = true;
+    bool complete_ = true, answered_ = true;  // all services so far, and the last one
 };
 
 }  // namespace bt

@@ -116,7 +116,7 @@ TEST_CASE("a work is recognized in all its forms") {
     bool down = false;
     e.fetch = [&](const std::string& url, const Headers& headers) -> Response {
         asked = url;
-        if (url.starts_with("https://doi.org/"))
+        if (url.starts_with("https://doi.org/") || url.starts_with("https://api.datacite.org/"))
             return down ? Response{}
                         : Response{200, json{{"type", "journal-article"},
                                              {"title", "A paper that is on arXiv, too"},

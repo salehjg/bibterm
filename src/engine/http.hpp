@@ -19,6 +19,7 @@ using Fetch = std::function<Response(const std::string& url, const Headers& head
 
 // Follows redirects, and waits and tries again if the service is busy.
 Response http_get(const std::string& url, const Headers& headers);
+inline std::chrono::milliseconds longest_wait = std::chrono::seconds(20);  // a test shortens this
 
 // Sends JSON. `on_data`, if given, gets a good answer in pieces as it comes, and stops it by returning false.
 using Receiver = std::function<bool(std::string_view)>;

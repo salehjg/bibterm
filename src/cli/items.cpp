@@ -92,11 +92,16 @@ void add(const AddOptions& o) {
         }
     }
     auto import = [&](const std::string& name, const json& source) {
+        const bool tell = isatty(2) && !as_json;
+        if (tell) std::cerr << "Looking up " << name << " …" << std::flush;
+        const auto clear = [&] { std::cerr << (tell ? "\r\033[K" : "") << std::flush; };
         try {
             results.push_back(
                 engine().call("item.import", {{"source", source}, {"defaults", base}, {"again", o.again}}));
+            clear();
             if (!as_json) print_import(name, results.back());
         } catch (const Error& e) {
+            clear();
             if (files.size() + ids.size() == 1 || e.code == "unreachable") throw;
             std::cerr << name << ": " << e.what() << "\n";  // the others may still work
             failed = true;

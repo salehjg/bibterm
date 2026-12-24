@@ -309,7 +309,8 @@ Clues collect_clues(const json& document) {
 
 std::optional<json> Lookup::get(const std::string& url, const Headers& headers) {
     const Response response = fetch_(url, headers);
-    if (response.status == 0 || response.status == 429 || response.status >= 500) complete_ = false;
+    answered_ = response.status != 0 && response.status != 429 && response.status < 500;
+    complete_ = complete_ && answered_;
     json answer = json::parse(response.body, nullptr, false);
     if (response.status != 200 || answer.is_discarded()) return std::nullopt;
     return answer;
@@ -322,7 +323,17 @@ std::optional<json> Lookup::doi(const std::string& doi) {
         path += "/" + url_encoded(doi.substr(at, end - at));
         at = end + 1;
     }
-    auto csl = get("https://doi.org" + path, {{"Accept", "application/vnd.citationstyles.csl+json"}});
+    // doi.org knows all of them, but sends those of arXiv to a service that can take a minute. DataCite,
+    // where arXiv registers them, has the same records. If one does not answer, the other may.
+    std::string first = "https://doi.org", second = "https://api.datacite.org/dois";
+    if (doi.starts_with(kArxiv)) std::swap(first, second);
+    const Headers headers{{"Accept", "application/vnd.citationstyles.csl+json"}};
+    const bool complete = complete_;
+    auto csl = get(first + path, headers);
+    if (!csl && !answered_) {
+        complete_ = complete;
+        csl = get(second + path, headers);
+    }
     if (!csl || !csl->is_object() || !csl->contains("title")) return std::nullopt;
     (*csl)["DOI"] = doi;
     return from_csl(*csl);

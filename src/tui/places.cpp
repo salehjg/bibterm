@@ -24,6 +24,12 @@ static std::string count_of(size_t n, const std::string& thing) {
     return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
 }
 
+static std::string beginning(const std::string& text) {
+    size_t end = std::min<size_t>(text.size(), 40);
+    while (end < text.size() && (text[end] & 0xC0) == 0x80) --end;  // not in the middle of a character
+    return text.substr(0, end);
+}
+
 static Element line(const std::string& name, const std::string& value) {
     return hbox({words(name + " ") | dim | size(WIDTH, GREATER_THAN, 14), paragraph(value) | flex});
 }
@@ -256,34 +262,38 @@ Elements Items::details() const {
 
 void Items::add(const std::string& typed) {
     if (typed.empty()) return;
-    app_.say("Looking it up …");
+    app_.say("This can take a while; you can go on in the meantime");
     const Place place = app_.place();
     json defaults{{"library", place.library}, {"collections", json::array()}};
     if (!place.collection.empty()) defaults["collections"].push_back(place.collection);
-    app_.work("", [this, source = expanded(typed), defaults](Client& client) -> Done {
-        std::string message;
-        std::error_code error;
-        const bool is_file = fs::exists(source, error);
-        if (is_file && fs::path(source).extension() == ".bib") {
-            const json result =
-                client.call("bibtex.import", {{"text", read_file(source)}, {"defaults", defaults}});
-            message = "Added " + count_of(result["added"].size(), "item");
-        } else {
-            const json from =
-                is_file ? json{{"file", upload_file(client, source, "main")}} : json{{"id", source}};
-            const json result = client.call("item.import", {{"source", from}, {"defaults", defaults}});
-            const std::string status = result["status"];
-            message = (status == "exists"                       ? "Already there: "
-                       : status == "attached"                   ? "The file now belongs to "
-                       : status == "found" || status == "added" ? "Added "
-                                                                : "Added, but press i to say what it is: ") +
-                      headline(result["item"]);
-        }
-        return [this, message] {
-            app_.say(message);
-            app_.changed();
-        };
-    });
+    app_.work_slowly(
+        "Adding " + fs::path(typed).filename().string(),
+        [this, source = expanded(typed), defaults](Client& client) -> Done {
+            std::string message;
+            std::error_code error;
+            const bool is_file = fs::exists(source, error);
+            if (is_file && fs::path(source).extension() == ".bib") {
+                const json result =
+                    client.call("bibtex.import", {{"text", read_file(source)}, {"defaults", defaults}});
+                message = "Added " + count_of(result["added"].size(), "item");
+            } else {
+                const json from =
+                    is_file ? json{{"file", upload_file(client, source, "main")}} : json{{"id", source}};
+                const json result = client.call("item.import", {{"source", from}, {"defaults", defaults}});
+                const std::string status = result["status"];
+                message =
+                    (status == "exists"                       ? "Already there: "
+                     : status == "attached"                   ? "The file now belongs to "
+                     : status == "retry"                      ? "Added, and is identified in the background: "
+                     : status == "found" || status == "added" ? "Added "
+                                                              : "Added, but press i to say what it is: ") +
+                    headline(result["item"]);
+            }
+            return [this, message] {
+                app_.say(message);
+                app_.changed();
+            };
+        });
 }
 
 void Items::edit(const json& item) {
@@ -526,8 +536,8 @@ void Works::load() {
 void Works::more() {
     if (loading_ || !pages_->more()) return;
     loading_ = true;
-    app_.work(
-        "",
+    app_.work_slowly(
+        "Citations of " + plain(item_["citekey"]),
         [self = std::static_pointer_cast<Works>(shared_from_this()), pages = pages_](Client& client) -> Done {
             std::vector<Row> rows;
             std::string problem;
@@ -571,20 +581,21 @@ void Works::add() {
     if (!place_.collection.empty()) collections.push_back(place_.collection);
     app_.say("Adding " + std::to_string(works.size()) + " …");
     for (size_t i = 0; i < works.size(); ++i)
-        app_.work("",
-                  [self, collections, row = works[i], number = i + 1,
-                   count = works.size()](Client& client) -> Done {
-                      add_work(client, row.data, self->place_.library, collections);
-                      return [self, row, number, count] {
-                          self->unmark(row.id);
-                          std::vector<Row> rest = self->rows_;
-                          std::erase_if(rest, [&](auto& r) { return r.id == row.id; });
-                          self->show(rest, self->total_ - 1);
-                          self->app_.say("Added " + std::to_string(number) + " of " + std::to_string(count) +
-                                         " to " + self->place_.name);
-                          if (number == count) self->app_.changed();
-                      };
-                  });
+        app_.work_slowly(
+            "Adding " + beginning(plain(works[i].data["record"]["fields"].value("title", json()))),
+            [self, collections, row = works[i], number = i + 1,
+             count = works.size()](Client& client) -> Done {
+                add_work(client, row.data, self->place_.library, collections);
+                return [self, row, number, count] {
+                    self->unmark(row.id);
+                    std::vector<Row> rest = self->rows_;
+                    std::erase_if(rest, [&](auto& r) { return r.id == row.id; });
+                    self->show(rest, self->total_ - 1);
+                    self->app_.say("Added " + std::to_string(number) + " of " + std::to_string(count) +
+                                   " to " + self->place_.name);
+                    if (number == count) self->app_.changed();
+                };
+            });
 }
 
 bool Works::act(Action action) {
@@ -593,11 +604,13 @@ bool Works::act(Action action) {
         load();
         return true;
     }
-    if (!current() && loading_) {
+    const bool about_works =
+        action == Action::add || action == Action::into || action == Action::open || action == Action::copy;
+    if (!about_works || (!current() && !loading_)) return false;
+    if (!current()) {
         app_.say("Still loading …");
         return true;
     }
-    if (!current()) return false;
     const json work = current()->data;
     const std::string id = work["id"], url = plain(work["record"]["fields"].value("url", json()));
     switch (action) {
@@ -671,35 +684,36 @@ void Suggestions::show_found() {
 
 void Suggestions::load() {
     if (item_.contains("lookup") && item_["lookup"]["status"] == "unsure") return show_found();
-    app_.say("Asking the services …");
-    app_.work("",
-              [self = std::static_pointer_cast<Suggestions>(shared_from_this()),
-               id = item_["id"]](Client& client) -> Done {
-                  const json result = client.call("item.lookup", {{"id", id}});
-                  return [self, result] {
-                      self->item_ = result["item"];
-                      if (result["status"] == "found") {
-                          self->app_.close();
-                          self->app_.say("This is " + headline(self->item_));
-                      } else {
-                          self->app_.say(
-                              "Not certain. Take one with Enter, type its DOI with a, or say with d that it "
-                              "is none");
-                          self->show_found();
-                      }
-                      self->app_.changed();
-                  };
-              });
+    app_.work_slowly(
+        "Identifying " + plain(item_["citekey"]),
+        [self = std::static_pointer_cast<Suggestions>(shared_from_this()),
+         id = item_["id"]](Client& client) -> Done {
+            const json result = client.call("item.lookup", {{"id", id}});
+            return [self, result] {
+                self->item_ = result["item"];
+                if (result["status"] == "found") {
+                    self->app_.close(*self);
+                    self->app_.say("This is " + headline(self->item_));
+                } else {
+                    self->app_.say(
+                        "Not certain. Take one with Enter, type its DOI with a, or say with d that it "
+                        "is none");
+                    self->show_found();
+                }
+                self->app_.changed();
+            };
+        });
 }
 
 void Suggestions::accept(const std::string& id) {
-    app_.work("", [this, item = item_["id"], id](Client& client) -> Done {
-        const json saved = client.call("item.accept", {{"id", item}, {"suggestion", id}});
-        return [&app = app_, saved] {
-            app.say("Saved " + headline(saved));
-            app.changed();
-        };
-    });
+    app_.work_slowly("Identifying " + plain(item_["citekey"]),
+                     [this, item = item_["id"], id](Client& client) -> Done {
+                         const json saved = client.call("item.accept", {{"id", item}, {"suggestion", id}});
+                         return [&app = app_, saved] {
+                             app.say("Saved " + headline(saved));
+                             app.changed();
+                         };
+                     });
     app_.close();
 }
 

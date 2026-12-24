@@ -179,6 +179,14 @@ TEST_CASE("answers name their sources, and invented ones are marked") {
     CHECK(e.get("item", "cars")["tags"] == json{"old"});  // nothing is stored by itself
 }
 
+TEST_CASE("a service that does not answer in time is not asked again") {
+    FakeServer server;
+    const auto usual = std::exchange(longest_wait, std::chrono::milliseconds(200));
+    CHECK(http_get(server.openalex() + "/slow", {}).status == 0);
+    longest_wait = usual;
+    CHECK(server.slow == 1);
+}
+
 TEST_CASE("a language model may fail in many ways") {
     Folder folder;
     FakeServer server;

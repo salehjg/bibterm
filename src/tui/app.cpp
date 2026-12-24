@@ -59,6 +59,16 @@ void App::close() {
     }
 }
 
+void App::close(const List& list) {
+    if (!opened_.empty() && opened_.back().get() == &list) return close();
+    std::erase_if(opened_, [&](auto& open) { return open.get() == &list; });
+}
+
+void App::work_slowly(const std::string& what, Job job) {
+    running_.push_back(what);
+    outside_.work_slowly(std::move(job));
+}
+
 void App::changed() {
     collections_->load();
     items_->load();
@@ -132,10 +142,12 @@ bool App::act(Action action) {
     const std::shared_ptr<List> self = here.shared_from_this();
     switch (action) {
         case Action::quit:
-            if (opened_.empty())
-                outside_.quit();
-            else
+            if (!opened_.empty())
                 close();
+            else if (!running_.empty())
+                ask("Not finished yet: " + running_.front() + ". Quit anyway?", outside_.quit);
+            else
+                outside_.quit();
             return true;
         case Action::pane:
             on_the_left_ = !on_the_left_;
@@ -243,11 +255,15 @@ Element App::draw(int width, int height) {
         line = hbox({words(label_) | bold, input_->Render() | flex});
     else
         line = words(message_) | (problem_ ? color(Color::Red) : nothing);
-    return vbox({hbox({words(" bibterm ") | inverted | bold, words(" " + engine_name_), filler(),
-                       words(waiting_ ? std::to_string(waiting_) + " edited files wait for w " : "") |
-                           color(Color::Yellow),
-                       words(outside_.busy() ? "… " : "  ")}),
-                 hbox(std::move(sides)) | flex, line, hints(width)});
+    const std::string more =
+        running_.size() > 1 ? " and " + std::to_string(running_.size() - 1) + " more" : "";
+    return vbox(
+        {hbox({words(" bibterm ") | inverted | bold, words(" " + engine_name_), filler(),
+               words(waiting_ ? std::to_string(waiting_) + " edited files wait for w " : "") |
+                   color(Color::Yellow),
+               words(running_.empty() ? "" : running_.front() + " …" + more + " ") | color(Color::Cyan),
+               words(outside_.busy() ? "… " : "  ")}),
+         hbox(std::move(sides)) | flex, line, hints(width)});
 }
 
 }  // namespace bt

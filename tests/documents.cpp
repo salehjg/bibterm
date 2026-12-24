@@ -82,9 +82,10 @@ struct Services {
         return [this](const std::string& url, const Headers&) -> Response {
             ++asked;
             if (down) return {};
-            if (url.starts_with("https://doi.org/")) {
+            for (const std::string registry : {"https://doi.org/", "https://api.datacite.org/dois/"}) {
+                if (!url.starts_with(registry)) continue;
                 for (auto& [doi, work] : works)
-                    if (url == "https://doi.org/" + doi) return {200, work.dump()};
+                    if (url == registry + doi) return {200, work.dump()};
                 return {404, ""};
             }
             if (url.starts_with("https://openlibrary.org/")) return {200, books.dump()};
@@ -358,6 +359,46 @@ TEST_CASE("only what is certain is applied") {
         CHECK(result["status"] == "added");
         CHECK(result["item"]["fields"]["title"] == kTitle);
         CHECK(services.asked == 0);
+    }
+}
+
+TEST_CASE("slow services do not hold up the user") {
+    Folder folder;
+    Engine e(folder);
+    Services services;
+    services.add("10.1000/right", kTitle, {"Tester"});
+    services.add("10.48550/arxiv.2210.01465", kTitle, {"Tester"});
+    std::vector<std::string> asked;
+    std::string silent;
+    const Fetch all = services.fetch();
+    e.fetch = [&](const std::string& url, const Headers& headers) -> Response {
+        asked.push_back(url);
+        return !silent.empty() && url.starts_with(silent) ? Response{} : all(url, headers);
+    };
+    auto import = [&](const std::string& id) {
+        return e.import_item({{"id", id}}, json::object(), true)["status"];
+    };
+    SUBCASE("another source may answer") {
+        CHECK(import("arXiv:2210.01465") == "found");
+        CHECK(asked == std::vector<std::string>{"https://api.datacite.org/dois/10.48550/arxiv.2210.01465"});
+        for (std::string doi : {"10.1000/right", "arXiv:2210.01465"}) {
+            asked.clear();
+            silent = doi.starts_with("10") ? "https://doi.org" : "https://api.datacite.org";
+            CHECK(import(doi) == "found");
+            CHECK(asked.size() == 2);
+        }
+    }
+    SUBCASE("after a while the item is added, and the rest happens in the background") {
+        e.patience = std::chrono::milliseconds(-1);
+        const json added = e.import_item(source(e, pdf({paper(kTitle, "Ann Tester", {"10.1000/right"})})),
+                                         json::object(), false);
+        CHECK(asked.empty());
+        CHECK(added["status"] == "retry");
+        CHECK(added["item"]["files"].size() == 1);
+        e.work();
+        const json item = e.get("item", added["item"]["id"]);
+        CHECK(item["fields"]["doi"] == "10.1000/right");
+        CHECK_FALSE(item.contains("lookup"));
     }
 }
 
