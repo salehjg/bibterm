@@ -19,6 +19,9 @@ std::string write_bibtex(const json& entry);
 // "Müller" -> "Muller"; letters without an ASCII equivalent are dropped.
 std::string to_ascii(const std::string& utf8);
 
+// "Ludwig van Beethoven" -> "van Beethoven, Ludwig". Names in braces are left alone.
+std::string family_first(const std::string& name);
+
 // Author, year and first title word: "waskom2021seaborn".
 std::string make_citekey(const json& fields);
 bool is_citekey(const std::string&);

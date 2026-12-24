@@ -5,6 +5,7 @@
 #include <set>
 
 #include "core/bibtex.hpp"
+#include "core/csl.hpp"
 #include "engine/defaults.hpp"
 
 namespace bt {
@@ -50,8 +51,9 @@ Engine::Engine(const fs::path& data)
       opening_(std::in_place, data_ / "cache" / "lock"),
       db_(database_path(data_)),
       files_(data_ / "files"),
+      documents_(files_, data_ / "cache"),
       journal_(data_ / "journal", db_),
-      index_(data_ / "cache" / "search.db", db_, files_) {
+      index_(data_ / "cache" / "search.db", db_, files_, documents_) {
     if (db_.last_change() == 0) {
         Transaction transaction(db_.sql);
         for (auto& [kind, records] : default_records().items())
@@ -149,14 +151,17 @@ json Engine::create(const std::string& kind, json record, const json& files) {
 }
 
 json Engine::edit(const std::string& kind, const std::string& ref, const json& changes) {
-    static const std::set<std::string> fixed{"id", "rev", "created", "modified", "files"};
-    return write([&] {
+    static const std::set<std::string> fixed{"id", "rev", "created", "modified"};
+    bool recognition_changed = false;
+    const json saved = write([&] {
         const json before = get(kind, ref);
         check_changeable(kind, before["id"]);
         json record = before, conflicts = json::array();
         for (auto& change : changes) {
             const std::string path = string_at(change, "path");
-            if (path.size() < 2 || path[0] != '/' || fixed.contains(path.substr(1, path.find('/', 1) - 1)))
+            const std::string property = path.substr(std::min<size_t>(1, path.size()), path.find('/', 1) - 1);
+            if (path.size() < 2 || path[0] != '/' || fixed.contains(property) ||
+                (kind == "item" && (property == "files" || property == "lookup")))
                 throw Error("invalid", "cannot edit " + path);
             const json::json_pointer pointer(path);
             const json current = record.contains(pointer) ? record.at(pointer) : json();
@@ -183,8 +188,14 @@ json Engine::edit(const std::string& kind, const std::string& ref, const json& c
             }
         }
         if (!conflicts.empty()) throw Error("conflict", "this was changed by another client", conflicts);
+        recognition_changed = kind == "setting" && record.value("ocr", json()) != before.value("ocr", json());
         return record == before ? before : save(kind, record);
     });
+    if (recognition_changed) {
+        documents_.forget_scanned();
+        reindex();
+    }
+    return saved;
 }
 
 void Engine::remove(const std::string& kind, const std::string& ref) {
@@ -260,9 +271,9 @@ void Engine::validate(const std::string& kind, json& record) {
 }
 
 void Engine::validate_item(json& item) {
-    static const std::set<std::string> known{"id",      "rev",         "created", "modified",
-                                             "library", "type",        "citekey", "fields",
-                                             "tags",    "collections", "files",   "trashed"};
+    static const std::set<std::string> known{"id",    "rev",     "created", "modified", "library",
+                                             "type",  "citekey", "fields",  "tags",     "collections",
+                                             "files", "trashed", "lookup"};
     static const json defaults{{"type", "other"},
                                {"library", "main"},
                                {"fields", json::object()},
@@ -515,6 +526,13 @@ std::string Engine::export_bibtex(const std::string& query) {
             entry["fields"]["keywords"] = item["tags"];
         out += (out.empty() ? "" : "\n") + write_bibtex(entry);
     }
+    return out;
+}
+
+json Engine::export_csl(const std::string& query) {
+    json out = json::array();
+    const json found = search(query, "citekey", -1, 0);
+    for (auto& item : found["items"]) out.push_back(to_csl(item));
     return out;
 }
 

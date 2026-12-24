@@ -1,8 +1,11 @@
+#include <fcntl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <CLI11.hpp>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -36,18 +39,39 @@ static void init(const std::string& option) {
     std::printf("Data folder: %s\n", data.c_str());
 }
 
+// Reading documents takes longer than a client may stay. So a process of its own does it and then ends.
+static void start_work(Engine& engine, const fs::path& data) {
+    using Clock = std::chrono::steady_clock;
+    static std::optional<Clock::time_point> last;
+    if ((last && Clock::now() - *last < std::chrono::seconds(5)) || !engine.work_waiting()) return;
+    last = Clock::now();
+    const pid_t child = fork();
+    if (child == 0) {
+        setsid();  // it outlives the connection
+        if (fork() != 0) _exit(0);
+        const int nothing = open("/dev/null", O_RDWR);
+        for (int fd : {0, 1, 2}) dup2(nothing, fd);
+        if (nice(10) == -1) errno = 0;
+        execl("/proc/self/exe", "bibterm-engine", "work", "--data", data.c_str(), nullptr);
+        _exit(127);
+    }
+    if (child > 0) waitpid(child, nullptr, 0);
+}
+
 static void serve_client(const std::string& option) {
     Channel channel(0, 1);
     std::optional<Engine> engine;
-    serve(channel, [&]() -> Engine& {
+    fs::path folder;
+    auto opened = [&]() -> Engine& {
         if (engine) return *engine;
-        const fs::path folder = data_folder(option);
+        folder = data_folder(option);
         // A typing mistake or a disk that is not mounted must not look like an empty library.
         if (!has_data(folder) && folder != user_folder("XDG_DATA_HOME", ".local/share"))
             throw Error("not_found", "there is no bibterm data in " + folder.string() +
                                          "; to start there, run: bibterm-engine init --data DIR");
         return engine.emplace(folder);
-    });
+    };
+    serve(channel, opened, [&](Engine& e) { start_work(e, folder); });
 }
 
 // Every client gets an engine process of its own, just as over ssh.
@@ -86,6 +110,8 @@ int main(int argc, char** argv) {
     auto* init_command = app.add_subcommand("init", "Create a data folder and use it from now on");
     auto* rebuild_command =
         app.add_subcommand("rebuild", "Rebuild a damaged or lost database from its journal");
+    auto* work_command = app.add_subcommand(
+        "work", "Read new documents and try lookups again; clients start this by themselves");
     CLI11_PARSE(app, argc, argv);
 
     std::signal(SIGPIPE, SIG_IGN);  // a client that disappears is noticed as a failed write
@@ -98,6 +124,8 @@ int main(int argc, char** argv) {
                         text(result["changes"]).c_str(), result["old_database"].get<std::string>().c_str());
             for (auto& place : result["damaged_lines"])
                 std::printf("Skipped a damaged line: %s\n", text(place).c_str());
+        } else if (*work_command) {
+            if (!Engine(data_folder(data)).work()) std::puts("Another process is already working");
         } else if (stdio) {
             serve_client(data);
         } else if (!socket.empty()) {

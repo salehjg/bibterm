@@ -1,5 +1,12 @@
-add_executable(unit_tests unit.cpp)
+add_executable(unit_tests unit.cpp documents.cpp)
 target_link_libraries(unit_tests PRIVATE bibterm_engine_lib bibterm_client doctest)
+
+add_executable(lookup_test EXCLUDE_FROM_ALL lookup.cpp)  # not part of ctest, see there
+target_link_libraries(lookup_test PRIVATE bibterm_engine_lib)
+add_dependencies(lookup_test bibterm-pdf)
+add_dependencies(unit_tests bibterm-pdf)
+# Beside bibterm-pdf, which the engine expects in its own folder.
+set_target_properties(lookup_test unit_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 # The slow ones run on their own, so that ctest -j can run them at the same time.
 set(slow "many clients*" "killed writers*" "damage is found*")

@@ -23,10 +23,18 @@ target_link_libraries(bibterm_base PUBLIC bibterm_options json PRIVATE mbedcrypt
 
 add_library(bibterm_engine_lib STATIC
     src/core/sqlite.cpp src/core/database.cpp src/core/file_store.cpp src/core/journal.cpp
-    src/core/search_index.cpp src/core/query.cpp src/core/bibtex.cpp
-    src/engine/defaults.cpp src/engine/engine.cpp src/engine/files.cpp src/engine/check.cpp src/engine/server.cpp)
-target_link_libraries(bibterm_engine_lib PUBLIC bibterm_base sqlite)
+    src/core/search_index.cpp src/core/query.cpp src/core/bibtex.cpp src/core/csl.cpp src/core/fold.cpp
+    src/core/process.cpp src/core/document_text.cpp src/engine/http.cpp src/engine/lookup.cpp
+    src/core/documents.cpp src/engine/defaults.cpp src/engine/engine.cpp src/engine/files.cpp
+    src/engine/import.cpp
+    src/engine/check.cpp src/engine/server.cpp)
+target_link_libraries(bibterm_engine_lib PUBLIC bibterm_base sqlite PRIVATE httplib)
+set_source_files_properties(src/engine/http.cpp PROPERTIES COMPILE_DEFINITIONS
+    "BIBTERM_CERTIFICATES=\"${cacert_SOURCE_DIR}/cacert-2026-12-03.pem\"")
 target_precompile_headers(bibterm_engine_lib PRIVATE <nlohmann/json.hpp>)  # only to compile faster
+
+add_executable(bibterm-pdf src/pdf/main.cpp)
+target_link_libraries(bibterm-pdf PRIVATE bibterm_options json mupdf)
 
 add_library(bibterm_client STATIC src/client/client.cpp src/client/workspace.cpp)
 target_link_libraries(bibterm_client PUBLIC bibterm_base)
@@ -40,7 +48,7 @@ target_link_libraries(bibterm PRIVATE bibterm_client cli11)
 target_precompile_headers(bibterm PRIVATE <CLI11.hpp> <nlohmann/json.hpp>)
 
 install(TARGETS bibterm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client)
-install(TARGETS bibterm-engine RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT engine)
+install(TARGETS bibterm-engine bibterm-pdf RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT engine)
 
 if(BIBTERM_TESTS)
     enable_testing()

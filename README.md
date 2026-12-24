@@ -3,13 +3,14 @@
 A bibliography and file manager. An engine keeps your items, PDFs and notes; frontends only talk to it.
 Everything is built from source and needs nothing but the C library at run time.
 
-**Status:** early. It works on one machine, over ssh and offline. PDF recognition, backup and AI search are planned;
-see the [progress report](docs/plan-base/PROGRESS.md) and the [design](docs/plan-base/PLAN.md). Until backup
-exists, keep the originals of what you add.
+**Status:** early. It identifies PDFs, searches their text, and works on one machine, over ssh and offline. Backup and
+AI search are planned; see the [progress report](docs/plan-base/PROGRESS.md) and the
+[design](docs/plan-base/PLAN.md). Until backup exists, keep the originals of what you add.
 
 ## Install
 
-You need Linux, a C and C++20 compiler, CMake 3.24 or newer, and internet access for the first build.
+You need Linux, a C and C++20 compiler, Make, CMake 3.24 or newer, and internet access for the first build, which
+takes a few minutes.
 
 ```
 cmake -B build
@@ -45,6 +46,22 @@ Host HOST
 Programs that stay connected can use a forwarded socket instead: run `bibterm-engine --listen PATH` on the
 server, forward it with `ssh -N -L LOCALPATH:PATH HOST`, and use `bibterm connect --socket LOCALPATH`.
 
+## Adding things
+
+```
+bibterm add paper.pdf --to HPC/GPU --tag read   # finds out what it is and fills in the details
+bibterm add 10.1038/nature14539 arXiv:1706.03762 978-0-262-03384-8
+bibterm ls is:unsure                             # where bibterm was not certain
+bibterm accept ITEM 1                            # the first suggestion; or a DOI, or none
+bibterm duplicates
+```
+
+Title, authors or an ID from the PDF are sent to doi.org, Crossref, DataCite and Open Library to find its record.
+`bibterm config set lookup=off` turns that off. A record is only used without asking if it fits what is printed in
+the PDF. For scanned pages, switch on text recognition: `bibterm config set ocr=eng+deu`.
+
+The text of your PDFs becomes searchable shortly after adding them.
+
 ## Reading, annotating and notes
 
 ```
@@ -65,7 +82,8 @@ bibterm add paper.pdf title="A title" author="Doe, Jane and Lee, Kim" date=2024 
 bibterm search sparse author:doe year:2020.. -tag:read
 bibterm search 'in:"My papers/GPU" (type:thesis OR has:note)'
 bibterm show | set | tag | attach | get | history | undo | rm  doe2024title
-bibterm bib in:HPC -o refs.bib
+bibterm bib in:HPC -o refs.bib       # or --csl for CSL-JSON
+bibterm text | annotations  doe2024title
 bibterm type add poster name=Poster extends=presentation fields=session,board
 bibterm check --repair
 ```

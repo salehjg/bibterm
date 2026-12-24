@@ -185,6 +185,13 @@ void status() {
         const json connection = saved_connection();
         std::cout << "Connected to "
                   << plain(connection.value("ssh", connection.value("socket", "this machine"))) << "\n";
+        const json work = engine().call("work.status");
+        if (work["text"] != 0)
+            std::cout << "Documents still to be read, for searching their text: " << work["text"] << "\n";
+        if (work["lookup"] != 0) std::cout << "Items to look up again: " << work["lookup"] << "\n";
+        const json unsure = engine().call("item.search", {{"query", "is:unsure"}, {"limit", 0}});
+        if (unsure["total"] != 0)
+            std::cout << "Items to identify, see bibterm ls is:unsure: " << unsure["total"] << "\n";
         const json conflicts = engine().call("item.search", {{"query", "is:conflict"}, {"limit", -1}});
         for (auto& i : conflicts["items"])
             for (auto& file : i["files"])
@@ -314,6 +321,31 @@ void add_file_commands(CLI::App& app) {
         if (readable(saved)) print_item(saved);
     });
     const char* which = "File name; the main file if left out";
+    c = command("text", "Print the text of a file", which);
+    c->callback([] {
+        const json file = need_file(item_record(item), file_name), version = current_versions(file).back();
+        const json text = engine().call("file.text", {{"hash", version["hash"]}, {"name", file["name"]}});
+        if (!readable(text)) return;
+        if (text.contains("problem"))
+            std::cerr << "This file has little usable text: " << plain(text["problem"]) << "\n";
+        int number = 0;
+        for (auto& page : text["pages"])
+            std::cout << bold("Page " + std::to_string(++number)) << "\n" << plain(page) << "\n";
+    });
+    c = command("annotations", "Print the highlights and comments in a PDF", which);
+    c->callback([] {
+        const json file = need_file(item_record(item), file_name), version = current_versions(file).back();
+        const json found =
+            engine().call("file.annotations", {{"hash", version["hash"]}, {"name", file["name"]}});
+        if (!readable(found)) return;
+        for (auto& a : found) {
+            const std::string marked = plain(a.value("marked", json())), comment = plain(a["text"]);
+            if (marked.empty() && comment.empty()) continue;
+            std::cout << "p. " << a["page"] << "  "
+                      << (marked.empty() ? plain(a["type"]) : "\"" + marked + "\"")
+                      << (comment.empty() ? "" : "  " + comment) << "\n";
+        }
+    });
     c = command("get", "Copy a file of an item to this machine", which);
     c->add_option("-o,--output", target, "Where to put it");
     c->add_option("--version-id", version_id, "An older version; see: bibterm versions");

@@ -129,10 +129,39 @@ bibterm config set lookup-email=me > /dev/null
 has "$(bibterm config ls)" "lookup-email"
 refused bibterm config set key-file=/home/me/key
 
+step "PDFs are read in the background, and can be searched"
+bibterm config set lookup=off > /dev/null  # tests do not need the internet
+cat > paper.pdf <<'EOF'
+%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/Count 1/Kids[4 0 R]>> endobj
+3 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj
+4 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F1 3 0 R>>>>/Contents 5 0 R
+  /Annots[<</Type/Annot/Subtype/Text/Rect[9 9 20 20]/Contents(check this)>>]>> endobj
+5 0 obj <</Length 178>> stream
+BT /F1 20 Tf 50 700 Td (A Study of Wombats in the Wild) Tj
+/F1 10 Tf 0 -40 Td (Wombats produce cubes. Nobody expected that from an animal of this size.) Tj
+0 -20 Td (Page one ends here.) Tj ET
+endstream endobj
+trailer <</Root 1 0 R>>
+EOF
+has "$(bibterm add paper.pdf --tag animals)" "anonstudy  A Study of Wombats in the Wild"
+has "$(bibterm add paper.pdf)" "Already there"
+has "$(bibterm add paper.pdf --again)" "anonstudya"
+has "$(bibterm duplicates)" "anonstudya"
+bibterm rm --forever anonstudya
+for i in $(seq 50); do [ -n "$(bibterm search text:cubes)" ] && break; sleep 0.1; done
+has "$(bibterm search text:cubes)" "anonstudy"
+has "$(bibterm text anonstudy)" "Wombats produce cubes."
+has "$(bibterm annotations anonstudy)" "check this"
+refused bibterm add no-such-file.pdf
+has "$out" "neither a file nor"
+
 step "export BibTeX"
 bibterm bib 'waskom2021 OR muller99' -o export.bib
 grep -q '@inproceedings{muller99' export.bib || fail "entry is missing"
 grep -qF 'Study \& more' export.bib || fail "not escaped"
+has "$(bibterm bib --csl muller99)" '"type": "paper-conference"'
 
 step "several clients at once"
 clients=

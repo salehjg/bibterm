@@ -1,5 +1,7 @@
 // Commands for items: adding, searching, showing and editing.
 
+#include <map>
+
 #include "cli/common.hpp"
 
 namespace bt {
@@ -9,7 +11,40 @@ namespace {
 struct AddOptions {
     Strings sources, collections, tags;
     std::string type, library = "main";
+    bool again = false;
 };
+
+void print_suggestions(const json& item) {
+    if (!item.contains("lookup")) return;
+    const std::string status = plain(item["lookup"]["status"]), key = plain(item["citekey"]);
+    int number = 0;
+    for (auto& s : item["lookup"]["suggestions"]) {
+        const std::string date = plain(s.value("date", json()));
+        std::cout << "  " << ++number << ". " << plain(s.value("title", json())) << "\n     "
+                  << plain(s.value("author", json())) << (date.empty() ? "" : " (" + date.substr(0, 4) + ")")
+                  << "  " << plain(s["id"]) << "\n";
+    }
+    std::cout << (status == "retry" ? "  A service did not answer. This is tried again in the background.\n"
+                  : number ? "  If one of these is right: bibterm accept " + key +
+                                 " NUMBER. If none is: bibterm accept " + key + " none\n"
+                           : "  Nothing similar was found. If you know its DOI or ISBN: bibterm accept " +
+                                 key + " DOI\n");
+}
+
+void print_import(const std::string& name, const json& result) {
+    static const std::map<std::string, std::string> meaning{
+        {"found", ""},
+        {"added", ""},
+        {"attached", "This item was already there and now has the file: "},
+        {"exists", "Already there, nothing added (see --again): "},
+        {"unsure", "Added, but is it one of these? "},
+        {"unknown", "Added without details: "},
+        {"retry", "Added without details for now: "}};
+    if (result["status"] != "found" && result["status"] != "added") std::cout << name << ": ";
+    std::cout << meaning.at(result["status"]);
+    print_item_line(result["item"]);
+    print_suggestions(result["item"]);
+}
 
 void add(const AddOptions& o) {
     json base{{"library", library_id(o.library)},
@@ -17,17 +52,20 @@ void add(const AddOptions& o) {
               {"collections", json::array()},
               {"fields", json::object()}};
     if (!o.type.empty()) base["type"] = o.type;
-    Strings files, bibliographies;
+    Strings files, bibliographies, ids;
     for (auto& source : o.sources) {
         if (fs::exists(source)) {
             (fs::path(source).extension() == ".bib" ? bibliographies : files).push_back(source);
         } else {
-            if (source.find('=') == source.npos) throw Error("not_found", "there is no file " + source);
+            if (source.find('=') == source.npos || source.starts_with("http")) {
+                ids.push_back(source);  // or a mistyped file name; the engine can tell
+                continue;
+            }
             auto [name, value] = assignment(source);
             (is_item_property(name) ? base[name] : base["fields"][name]) = value;
         }
     }
-    if (files.size() > 1 && !base["fields"].empty())
+    if (files.size() + ids.size() > 1 && !base["fields"].empty())
         throw Error("invalid", "fields can be given for one file at a time");
     if (!bibliographies.empty() && !base["fields"].empty())
         throw Error("invalid", "fields cannot be given for a .bib file");
@@ -35,6 +73,7 @@ void add(const AddOptions& o) {
         base["collections"].push_back(collection_id(base["library"], path, true));
 
     json results = json::array();
+    bool failed = false;
     for (auto& file : bibliographies) {
         json defaults = base;
         defaults.erase("fields");
@@ -45,22 +84,27 @@ void add(const AddOptions& o) {
             for (auto& problem : results.back()["problems"]) std::cout << "  " << plain(problem) << "\n";
         }
     }
-    auto create = [&](const json& record, const json& attached) {
-        results.push_back(
-            engine().call("record.create", {{"kind", "item"}, {"record", record}, {"files", attached}}));
-        if (!as_json) print_item_line(results.back());
+    auto import = [&](const std::string& name, const json& source) {
+        try {
+            results.push_back(
+                engine().call("item.import", {{"source", source}, {"defaults", base}, {"again", o.again}}));
+            if (!as_json) print_import(name, results.back());
+        } catch (const Error& e) {
+            if (files.size() + ids.size() == 1 || e.code == "unreachable") throw;
+            std::cerr << name << ": " << e.what() << "\n";  // the others may still work
+            failed = true;
+        }
     };
-    for (auto& file : files) {
-        json record = base;
-        if (!record["fields"].contains("title")) record["fields"]["title"] = fs::path(file).stem().string();
-        create(record, json::array({uploaded(file, "main")}));
-    }
-    if (files.empty() && bibliographies.empty()) {
+    for (auto& id : ids) import(id, {{"id", id}});
+    for (auto& file : files) import(file, {{"file", uploaded(file, "main")}});
+    if (files.empty() && bibliographies.empty() && ids.empty()) {
         if (base["fields"].empty())
-            throw Error("invalid", "nothing to add; give a file or fields such as title=\"...\"");
-        create(base, json::array());
+            throw Error("invalid", "nothing to add; give a file, a DOI, or fields such as title=\"...\"");
+        results.push_back(engine().call("record.create", {{"kind", "item"}, {"record", base}}));
+        if (!as_json) print_item_line(results.back());
     }
     if (as_json) readable(results);
+    if (failed) throw Error("failed", "not everything was added");
 }
 
 }  // namespace
@@ -70,14 +114,19 @@ void add_item_commands(CLI::App& app) {
     static Strings values, removed;
 
     static AddOptions adding;
-    auto* c = app.add_subcommand("add", "Add files, .bib files or an item given as NAME=VALUE...");
-    c->add_option("sources", adding.sources, "Files, or fields such as title=\"...\"")->required();
+    auto* c = app.add_subcommand(
+        "add",
+        "Add PDFs and other files, a DOI, arXiv ID or ISBN, .bib files, or an item given as NAME=VALUE...");
+    c->add_option("sources", adding.sources,
+                  "What to add; fields such as title=\"...\" win over what is found")
+        ->required();
     c->add_option("--type", adding.type, "Item type; see: bibterm type ls");
     c->add_option("--lib", adding.library, "Library");
     c->add_option("--to", adding.collections, "Collection path such as HPC/GPU; created if missing")
         ->expected(1)
         ->take_all();
     c->add_option("--tag", adding.tags, "Tag")->expected(1)->take_all();
+    c->add_flag("--again", adding.again, "Add it even if it is already there");
     c->callback([] { add(adding); });
 
     static std::string sort = "-added";
@@ -114,7 +163,43 @@ void add_item_commands(CLI::App& app) {
     };
     item_command("show", "Show an item")->callback([] {
         const json record = engine().call("record.get", {{"kind", "item"}, {"id", item}});
-        if (readable(record)) print_item(record);
+        if (!readable(record)) return;
+        print_item(record);
+        print_suggestions(record);
+    });
+    item_command("lookup", "Look an item up again, by its DOI, its PDF or its title")->callback([] {
+        const json result = engine().call("item.lookup", {{"id", item}});
+        if (!readable(result)) return;
+        print_item(result["item"]);
+        print_suggestions(result["item"]);
+    });
+    c = item_command("accept",
+                     "Say what an item is: the number of a suggestion, a DOI, arXiv ID, ISBN, or none");
+    c->add_option("choice", name)->required();
+    c->callback([] {
+        const json record = item_record(item);
+        const json suggestions = record.value("lookup", json::object()).value("suggestions", json::array());
+        if (name == "none")
+            name.clear();
+        else if (name.size() < 3 && name.find_first_not_of("0123456789") == name.npos) {
+            const size_t number = std::stoul(name);
+            if (number < 1 || number > suggestions.size())
+                throw Error("invalid", "there is no suggestion " + name);
+            name = suggestions[number - 1]["id"];
+        }
+        const json saved = engine().call("item.accept", {{"id", record["id"]}, {"suggestion", name}});
+        if (readable(saved)) print_item(saved);
+    });
+    app.add_subcommand("duplicates", "List items that seem to be the same work")->callback([] {
+        const json groups = engine().call("item.duplicates");
+        if (!readable(groups)) return;
+        for (auto& group : groups) {
+            std::cout << "Same " << plain(group["reason"]) << ":\n";
+            for (auto& i : group["items"]) {
+                std::cout << "  ";
+                print_item_line(i);
+            }
+        }
     });
     c = item_command("set", "Change fields: NAME=VALUE...; an empty value removes the field");
     c->add_option("values", values)->required();
@@ -156,13 +241,17 @@ void add_item_commands(CLI::App& app) {
 
     c = app.add_subcommand("bib", "Export BibTeX for everything a search finds");
     c->add_option("query", values);
+    static bool as_csl;
+    c->add_flag("--csl", as_csl, "CSL-JSON instead, for word processors and citation tools");
     c->add_option("-o,--output", target, "File to write");
     c->callback([] {
-        const std::string bibtex = engine().call("bibtex.export", {{"query", joined(values)}});
+        const json query{{"query", joined(values)}};
+        const std::string out = as_csl ? engine().call("csl.export", query).dump(2) + "\n"
+                                       : engine().call("bibtex.export", query).get<std::string>();
         if (target.empty())
-            std::cout << bibtex;
+            std::cout << out;
         else
-            write_file(fs::absolute(target), bibtex);
+            write_file(fs::absolute(target), out);
     });
 }
 

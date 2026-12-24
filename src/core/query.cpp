@@ -170,7 +170,9 @@ class Parser {
         if (field == "has" && v == "note")
             return "EXISTS (SELECT 1 FROM json_each(item.json, '$.files') WHERE json_extract(value, "
                    "'$.role') = 'note')";
-        if (field == "is") throw Error("invalid", "search: is: accepts trashed or conflict");
+        // The document was not identified for certain.
+        if (field == "is" && v == "unsure") return "json_extract(item.json, '$.lookup') IS NOT NULL";
+        if (field == "is") throw Error("invalid", "search: is: accepts trashed, conflict or unsure");
         if (field == "has") return "json_extract(item.json, " + value(path(v)) + ") IS NOT NULL";
         std::string sql = "ifnull(json_extract(item.json, " + value(path(field)) + "), '') LIKE ";
         return sql + value(like(v)) + " ESCAPE '\\'";  // a separate step: values must be added in order

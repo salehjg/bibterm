@@ -4,6 +4,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <sstream>
 
 namespace bt {
 namespace {
@@ -12,8 +13,8 @@ struct Request {
     Engine& engine;
     Channel& channel;
     const json& params;
-    fs::path body = {};  // set by a handler whose answer includes a file, or a part of one
-    uint64_t offset = 0, length = 0;
+    std::unique_ptr<std::istream> body = nullptr;  // set by a handler whose answer includes a file
+    uint64_t length = 0;
 
     std::string str(const char* name) const { return params.at(name).get<std::string>(); }
     std::string str(const char* name, const char* fallback) const { return params.value(name, fallback); }
@@ -42,11 +43,51 @@ json put_blob(Request& r) {
 json get_blob(Request& r) {
     const std::string hash = r.str("hash");
     if (!r.engine.files().has(hash)) throw Error("not_found", "there is no such file");
-    r.body = r.engine.files().path(hash);
-    const uint64_t size = fs::file_size(r.body);
-    r.offset = std::min(r.params.value("offset", uint64_t{0}), size);
-    r.length = std::min(r.params.value("length", size), size - r.offset);
+    const fs::path path = r.engine.files().path(hash);
+    const uint64_t size = fs::file_size(path), offset = std::min(r.params.value("offset", uint64_t{0}), size);
+    r.length = std::min(r.params.value("length", size), size - offset);
+    r.body = std::make_unique<std::ifstream>(path, std::ios::binary);
+    r.body->seekg(static_cast<std::streamoff>(offset));
     return {{"size", size}};
+}
+
+// ---------- Reading documents: {"hash", "name"} say which one, and the name what kind it is ----------
+
+json page_image(Request& r) {
+    std::string image = r.engine.documents().image(r.str("hash"), r.str("name"), r.params.at("page"),
+                                                   r.params.value("dpi", 100.0));
+    r.length = image.size();
+    r.body = std::make_unique<std::istringstream>(std::move(image));
+    return {{"size", r.length}};
+}
+
+json page_text(Request& r) {
+    const int page = r.params.at("page");
+    const json document = r.engine.documents().read(r.str("hash"), r.str("name"), page, page);
+    if (document.size() < 2) throw Error("not_found", "there is no page " + std::to_string(page));
+    return document[1];
+}
+
+json outline(Request& r) {
+    json document = r.engine.documents().read(r.str("hash"), r.str("name"), 1, 0);
+    document[0].erase("xmp");
+    return document[0];
+}
+
+json annotations(Request& r) {
+    json out = json::array();
+    for (auto& page : r.engine.documents().read(r.str("hash"), r.str("name"), 1, 100'000))
+        for (json annotation : page.value("annotations", json::array())) {
+            annotation["page"] = page["page"];
+            out.push_back(annotation);
+        }
+    return out;
+}
+
+json document_text(Request& r) {
+    if (!r.engine.documents().has_text(r.str("hash")))
+        r.engine.documents().extract(r.str("hash"), r.str("name"), "");
+    return r.engine.documents().text(r.str("hash"));
 }
 
 using Handler = json (*)(Request&);
@@ -100,11 +141,26 @@ const std::map<std::string, Handler> kMethods{
      [](Request& r) { return r.engine.pick_version(r.str("item"), r.str("file"), r.str("version")); }},
     {"file.keep-both", [](Request& r) { return r.engine.keep_both(r.str("item"), r.str("file")); }},
     {"file.merge", [](Request& r) { return r.engine.merge_file(r.str("item"), r.str("file")); }},
+    {"file.outline", outline},
+    {"file.annotations", annotations},
+    {"file.text", document_text},
+    {"page.text", page_text},
+    {"page.image", page_image},
+    {"item.import",
+     [](Request& r) {
+         return r.engine.import_item(r.params.at("source"), r.params.value("defaults", json::object()),
+                                     r.params.value("again", false));
+     }},
+    {"item.lookup", [](Request& r) { return r.engine.look_up(r.str("id")); }},
+    {"item.accept", [](Request& r) { return r.engine.accept(r.str("id"), r.str("suggestion", "")); }},
+    {"item.duplicates", [](Request& r) { return r.engine.duplicates(); }},
+    {"work.status", [](Request& r) { return r.engine.work_status(); }},
     {"bibtex.import",
      [](Request& r) {
          return r.engine.import_bibtex(r.str("text"), r.params.value("defaults", json::object()));
      }},
     {"bibtex.export", [](Request& r) { return json(r.engine.export_bibtex(r.str("query", ""))); }},
+    {"csl.export", [](Request& r) { return r.engine.export_csl(r.str("query", "")); }},
     {"check", [](Request& r) { return r.engine.check(r.params.value("repair", false)); }},
     {"reindex",
      [](Request& r) {
@@ -115,7 +171,8 @@ const std::map<std::string, Handler> kMethods{
 
 }  // namespace
 
-void serve(Channel& channel, const std::function<Engine&()>& engine) {
+void serve(Channel& channel, const std::function<Engine&()>& engine,
+           const std::function<void(Engine&)>& after_request) {
     channel.greet();
     while (auto message = channel.receive()) {
         json answer{{"jsonrpc", "2.0"}, {"id", message->value("id", json())}};
@@ -139,13 +196,11 @@ void serve(Channel& channel, const std::function<Engine&()>& engine) {
         } catch (const std::exception& e) {
             fail("failed", e.what());
         }
-        if (answer.contains("error") || !request || request->body.empty()) {
+        if (answer.contains("result") && request->body)
+            channel.send(answer, *request->body, request->length);
+        else
             channel.send(answer);
-        } else {
-            std::ifstream in(request->body, std::ios::binary);
-            in.seekg(static_cast<std::streamoff>(request->offset));
-            channel.send(answer, in, request->length);
-        }
+        if (request) after_request(request->engine);
     }
 }
 

@@ -2,9 +2,11 @@
 // All operations and rules. Frontends reach it only through the protocol in server.cpp.
 
 #include "core/database.hpp"
+#include "core/documents.hpp"
 #include "core/file_store.hpp"
 #include "core/journal.hpp"
 #include "core/search_index.hpp"
+#include "engine/lookup.hpp"
 
 namespace bt {
 
@@ -51,13 +53,35 @@ class Engine {
     json keep_both(const std::string& ref, const std::string& id);
     json merge_file(const std::string& ref, const std::string& id);
 
+    // Adding and identifying (import.cpp). `source` is {"file": {"hash", "name", "role"}} or {"id": a DOI,
+    // arXiv ID or ISBN}. Returns {"status", "item"}; the status is one of
+    //   found     identified, and added
+    //   attached  the item was there already and had no main file; it has now
+    //   exists    already there, nothing was added. `again` adds it anyway.
+    //   unsure    added with suggestions, see item.lookup
+    //   unknown   added, but nothing similar was found
+    //   retry     added, but a service did not answer; it is tried again later
+    //   added     without looking anything up
+    json import_item(const json& source, const json& defaults, bool again);
+    json look_up(const std::string& ref);                        // tries again, for any item
+    json accept(const std::string& ref, const std::string& id);  // the right DOI or ISBN; empty: none of them
+    json duplicates();                                           // [{"reason", "items"}]
+
+    // Reading documents and trying lookups again can wait. This does it, unless another process already is.
+    bool work(int limit = 1'000'000);
+    bool work_waiting() { return index_.next_task().has_value(); }
+    json work_status();  // how many tasks of each kind are left
+
     json import_bibtex(const std::string& input, const json& defaults);
     std::string export_bibtex(const std::string& query);
+    json export_csl(const std::string& query);  // for word processors and citation tools
 
     json check(bool repair);
     void reindex() { index_.rebuild(); }
 
     FileStore& files() { return files_; }
+    Documents& documents() { return documents_; }
+    Fetch fetch = http_get;          // tests replace it
     std::string identity();          // of the data, wherever it is
     std::string device = "unknown";  // recorded with every change
 
@@ -82,6 +106,10 @@ class Engine {
     json new_version(const std::string& file, const std::string& hash, const json& parents);
     json& file_of(json& item, const std::string& id);
     Query parse(const std::string& query);
+    std::string languages();
+    Identified identify(const std::string& hash, const std::string& name, std::string& title);
+    std::optional<json> same_work(const json& record);
+    json apply(const std::string& ref, const json& record, bool replace);
     void catch_up();
 
     fs::path data_;
@@ -89,6 +117,7 @@ class Engine {
     std::optional<FileLock> opening_;  // held only while the constructor runs
     Database db_;
     FileStore files_;
+    Documents documents_;
     Journal journal_;
     SearchIndex index_;
 };

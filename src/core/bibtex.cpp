@@ -160,25 +160,6 @@ std::vector<std::string> split(const std::string& s, const std::string& separato
     return out;
 }
 
-// "Ludwig van Beethoven" -> "van Beethoven, Ludwig". Names in braces are left alone.
-std::string family_first(const std::string& name) {
-    if (name.starts_with('{') || split(name, ",").size() > 1) return name;
-    auto words = split(name, " ");
-    if (words.size() < 2) return name;
-    size_t family = words.size() - 1;
-    for (size_t i = 1; i + 1 < words.size(); ++i)
-        if (!words[i].empty() && words[i][0] >= 'a' && words[i][0] <= 'z') {
-            family = i;
-            break;
-        }
-    std::string first, last;
-    for (size_t i = 0; i < words.size(); ++i) {
-        std::string& part = i < family ? first : last;
-        part += (part.empty() ? "" : " ") + words[i];
-    }
-    return last + ", " + first;
-}
-
 // ---------- Parser ----------
 
 class Reader {
@@ -355,6 +336,24 @@ std::string write_bibtex(const json& entry) {
         add(name, "{" + value + "}");
     }
     return out + "\n}\n";
+}
+
+std::string family_first(const std::string& name) {
+    if (name.starts_with('{') || split(name, ",").size() > 1) return name;
+    auto words = split(name, " ");
+    if (words.size() < 2) return name;
+    size_t family = words.size() - 1;
+    for (size_t i = 1; i + 1 < words.size(); ++i)
+        if (!words[i].empty() && words[i][0] >= 'a' && words[i][0] <= 'z') {
+            family = i;
+            break;
+        }
+    std::string first, last;
+    for (size_t i = 0; i < words.size(); ++i) {
+        std::string& part = i < family ? first : last;
+        part += (part.empty() ? "" : " ") + words[i];
+    }
+    return last + ", " + first;
 }
 
 std::string to_ascii(const std::string& utf8) {

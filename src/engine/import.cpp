@@ -1,0 +1,287 @@
+// Adding documents and references: what is it, do we have it already, and who decides if that is not clear.
+
+#include <algorithm>
+#include <map>
+
+#include "core/bibtex.hpp"
+#include "core/fold.hpp"
+#include "core/versions.hpp"
+#include "engine/engine.hpp"
+
+namespace bt {
+
+static std::string setting(const json& settings, const char* name) {
+    const json value = settings.value(name, json());
+    return value.is_string() ? value.get<std::string>() : "";
+}
+
+// The language data for text recognition is fetched when it is needed for the first time.
+std::string Engine::languages() {
+    const std::string wanted = setting(get("setting", "main"), "ocr");
+    if (wanted.empty() || wanted == "off") return "";
+    const fs::path folder = data_ / "cache" / "languages";
+    fs::create_directories(folder);
+    for (size_t at = 0; at <= wanted.size();) {
+        const size_t end = std::min(wanted.find('+', at), wanted.size());
+        const std::string language = wanted.substr(at, end - at), file = language + ".traineddata";
+        at = end + 1;
+        if (language.empty() || language.find_first_not_of("abcdefghijklmnopqrstuvwxyz_") != language.npos)
+            throw Error("invalid", "the setting ocr must be languages such as eng+deu, not " + wanted);
+        if (fs::exists(folder / file)) continue;
+        const Response answer =
+            fetch("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/" + file, {});
+        if (answer.status == 404)
+            throw Error("invalid", "there is no text recognition for the language " + language);
+        if (answer.status != 200)
+            throw Error("failed", "cannot fetch the language data for text recognition");
+        write_file(folder / file, answer.body);
+    }
+    return wanted;
+}
+
+// The first pages of a document. This and the lookup can take a while, so they never run inside a
+// transaction.
+static json first_pages(Documents& documents, const std::string& hash, const std::string& name) {
+    json document = documents.read(hash, name, 1, 3);
+    if (document[0].value("pages", 0) >= 50)  // a book: the ISBN comes later
+        for (auto& page : documents.read(hash, name, 4, 12))
+            if (page.contains("page")) document.push_back(page);
+    return document;
+}
+
+Identified Engine::identify(const std::string& hash, const std::string& name, std::string& title) {
+    Identified result;
+    if (!Documents::readable(name)) return result;
+    Clues clues;
+    try {
+        clues = collect_clues(first_pages(documents_, hash, name));
+    } catch (const Error& e) {
+        if (e.code != "invalid") throw;  // not readable: it is still worth keeping
+        return result;
+    }
+    if (clues.front.empty()) try {
+            if (const std::string l = languages(); !l.empty())
+                clues = collect_clues(documents_.read(hash, name, 1, 2, l));
+        } catch (const Error& e) {
+            if (e.code != "failed") throw;  // no connection to get the language data: go on without
+        }
+    if (!clues.titles.empty()) title = clues.titles[0];
+    if (setting(get("setting", "main"), "lookup") == "off") return result;
+    return Lookup(fetch).identify(clues);
+}
+
+// ---------- Duplicates ----------
+
+// What makes two items the same work. Empty if the item does not tell.
+static std::vector<std::string> marks(const json& item) {
+    const json& fields = item.at("fields");
+    auto field = [&](const char* name) {
+        const json value = fields.value(name, json());
+        return value.is_string() ? value.get<std::string>() : "";
+    };
+    std::vector<std::string> out;
+    if (const std::string doi = lower(field("doi")); !doi.empty()) out.push_back("doi " + doi);
+    if (const std::string arxiv = lower(field("eprint")); !arxiv.empty()) out.push_back("eprint " + arxiv);
+    if (const std::string isbn = fold(field("isbn")); !isbn.empty() && item.value("type", "") == "book")
+        out.push_back("isbn " + isbn);
+    if (const std::string title = fold(field("title")); weight(title) >= 20)
+        out.push_back("title " + title + " " + field("date").substr(0, 4));
+    return out;
+}
+
+std::optional<json> Engine::same_work(const json& record) {
+    const auto wanted = marks(record);
+    for (auto& item : db_.find("item"))
+        if (!item.value("trashed", false))
+            for (auto& mark : marks(item))
+                if (std::find(wanted.begin(), wanted.end(), mark) != wanted.end()) return item;
+    return std::nullopt;
+}
+
+json Engine::duplicates() {
+    std::map<std::string, json> groups;
+    for (auto& item : db_.find("item"))
+        if (!item.value("trashed", false))
+            for (auto& mark : marks(item)) groups[mark].push_back(item);
+    json out = json::array();
+    std::map<json, bool> seen;
+    for (auto& [mark, items] : groups) {
+        if (items.size() < 2) continue;
+        json ids = json::array();
+        for (auto& item : items) ids.push_back(item["id"]);
+        if (!seen.emplace(ids, true).second) continue;  // the same items share a DOI and a title
+        out.push_back({{"reason", mark.substr(0, mark.find(' '))}, {"items", items}});
+    }
+    return out;
+}
+
+// ---------- Importing ----------
+
+static json combined(const json& weaker, const json& stronger) {
+    json out = weaker;
+    out.update(stronger);
+    return out;
+}
+
+static json suggestion_list(const Identified& found) {
+    json out = json::array();
+    for (auto& s : found.suggestions) {
+        json entry{{"id", s.id}, {"type", s.record["type"]}, {"similarity", std::round(s.title * 100) / 100}};
+        for (auto name : {"title", "author", "date", "journal"})
+            if (s.record["fields"].contains(name)) entry[name] = s.record["fields"][name];
+        out.push_back(entry);
+    }
+    return out;
+}
+
+json Engine::import_item(const json& source, const json& defaults, bool again) {
+    json item = defaults, attached = json::array();
+    const json given = defaults.value("fields", json::object());  // what the user typed always wins
+    Identified found;
+    std::string title;
+    if (source.contains("file")) {
+        const json file = source["file"];
+        const std::string hash = file.at("hash"), name = file.at("name");
+        if (!files_.has(hash)) throw Error("not_found", "upload the content first");
+        if (!again)
+            for (auto& other : db_.find("item", "json LIKE ?", {"%\"hash\":\"" + hash + "\"%"}))
+                if (!other.value("trashed", false)) return {{"status", "exists"}, {"item", other}};
+        attached.push_back(file);
+        title = fs::path(name).stem();
+        found = identify(hash, name, title);
+    } else {
+        const std::string text = source.at("id");
+        const auto id = Lookup::recognize(text);
+        if (!id) throw Error("invalid", "this is neither a file nor a DOI, arXiv ID or ISBN: " + text);
+        found.match = Lookup(fetch).by_id(*id);
+    }
+    if (found.match) {
+        item["fields"] = combined(found.match->record["fields"], given);
+        if (!item.contains("type")) item["type"] = found.match->record["type"];
+        const auto same = again ? std::nullopt : same_work(item);
+        if (same) {
+            // Typical after importing a .bib file: the item is there and waits for its PDF.
+            const bool wants_file = !attached.empty() && std::ranges::none_of((*same)["files"], [](auto& f) {
+                return f["role"] == "main";
+            });
+            if (!wants_file) return {{"status", "exists"}, {"item", *same}};
+            return {{"status", "attached"}, {"item", add_file((*same)["id"], attached[0])}};
+        }
+        return {{"status", "found"}, {"item", create("item", item, attached)}};
+    }
+    item["fields"] = combined({{"title", title}}, given);
+    const bool looked =
+        !found.suggestions.empty() || !found.complete || setting(get("setting", "main"), "lookup") != "off";
+    if (!looked || !given.empty()) return {{"status", "added"}, {"item", create("item", item, attached)}};
+    return write([&]() -> json {
+        const std::string status = !found.complete             ? "retry"
+                                   : found.suggestions.empty() ? "unknown"
+                                                               : "unsure";
+        // This key comes from a guessed title. It is made again when the item is identified.
+        if (!item.contains("citekey")) {
+            item["citekey"] = free_citekey(make_citekey(item["fields"]), "");
+            item["lookup"]["citekey"] = item["citekey"];
+        }
+        item["lookup"]["status"] = status;
+        item["lookup"]["suggestions"] = suggestion_list(found);
+        return {{"status", status}, {"item", create("item", item, attached)}};
+    });
+}
+
+// Puts a found record into an item. `replace`: its details win over what is there.
+json Engine::apply(const std::string& ref, const json& record, bool replace) {
+    return write([&] {
+        json item = get("item", ref);
+        item["fields"] =
+            replace ? combined(item["fields"], record["fields"]) : combined(record["fields"], item["fields"]);
+        if (record["type"] != "other" && (replace || item["type"] == "other")) item["type"] = record["type"];
+        const json lookup = item.value("lookup", json::object());
+        if (item["citekey"] == lookup.value("citekey", "")) item.erase("citekey");
+        item.erase("lookup");
+        return save("item", item);
+    });
+}
+
+json Engine::look_up(const std::string& ref) {
+    const json item = get("item", ref);
+    const json& fields = item["fields"];
+    auto field = [&](const char* name) {
+        const json value = fields.value(name, json());
+        return value.is_string() ? value.get<std::string>() : "";
+    };
+    const bool guessed = item.contains("lookup");
+    for (const std::string& known : {field("doi"), field("eprint"), field("isbn")})
+        if (const auto id = Lookup::recognize(known))
+            return {{"status", "found"},
+                    {"item", apply(item["id"], Lookup(fetch).by_id(*id).record, guessed)}};
+
+    Identified found;
+    std::string title;
+    for (auto& file : item["files"])
+        if (file["role"] == "main" && !found.match)
+            found = identify(current_versions(file).back()["hash"], file["name"], title);
+    if (!found.match && !guessed && !field("title").empty()) {
+        // The item itself says what it is, just as the first page of a PDF would.
+        Clues clues;
+        clues.titles = {field("title")};
+        clues.lines = {{2, fold(field("title"))}};
+        clues.usual_size = 1;
+        clues.front = fold(text(fields.value("author", json())));
+        const Identified by_title = Lookup(fetch).identify(clues);
+        if (by_title.match || found.suggestions.empty()) found = by_title;
+    }
+    if (found.match) return {{"status", "found"}, {"item", apply(item["id"], found.match->record, guessed)}};
+    const std::string status = !found.complete ? "retry" : found.suggestions.empty() ? "unknown" : "unsure";
+    return write([&]() -> json {
+        json now = get("item", item["id"]);
+        now["lookup"]["status"] = status;
+        now["lookup"]["suggestions"] = suggestion_list(found);
+        return {{"status", status}, {"item", now == item ? item : save("item", now)}};
+    });
+}
+
+json Engine::accept(const std::string& ref, const std::string& id) {
+    if (!id.empty()) {
+        const auto known = Lookup::recognize(id);
+        if (!known) throw Error("invalid", "this is no DOI, arXiv ID or ISBN: " + id);
+        return apply(ref, Lookup(fetch).by_id(*known).record, true);
+    }
+    return write([&] {
+        json item = get("item", ref);
+        if (item.erase("lookup") == 0) return item;
+        return save("item", item);
+    });
+}
+
+// ---------- Work in the background ----------
+
+json Engine::work_status() { return index_.tasks(); }
+
+bool Engine::work(int limit) {
+    std::optional<FileLock> alone;
+    try {
+        alone.emplace(data_ / "cache" / "work.lock", FileLock::exclusive_soon);
+    } catch (const Error&) {
+        return false;  // another process is at it
+    }
+    for (int done = 0; done < limit; ++done) {
+        catch_up();
+        const auto task = index_.next_task();
+        if (!task) break;
+        const std::string item = (*task)["item"], key = (*task)["key"];
+        try {
+            if ((*task)["kind"] == "text") {
+                if (!documents_.has_text(key)) documents_.extract(key, (*task)["name"], languages());
+                index_.refresh(item);
+            } else if (look_up(item)["status"] == "retry") {
+                index_.postpone(*task, 3600);
+            }
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "bibterm-engine: %s\n", e.what());
+            index_.postpone(*task, 3600);
+        }
+    }
+    return true;
+}
+
+}  // namespace bt

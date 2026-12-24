@@ -2,8 +2,8 @@
 
 Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
 
-**Status: M1, M2 and M3 are done.** bibterm works on one machine and from other machines over ssh, also with
-notes, file versions, conflicts and edits made offline. Next is M4: reading PDFs and looking up metadata.
+**Status: M1 to M4 are done.** bibterm reads PDFs, finds out what they are, makes their text searchable, and works
+on one machine, over ssh and offline. Next is M5: backup and restore.
 
 ## Milestones
 
@@ -13,11 +13,46 @@ notes, file versions, conflicts and edits made offline. Next is M4: reading PDFs
 | M1 | Build and local core: database, files, journal, types, collections, search, BibTeX, CLI | Done |
 | M2 | Remote use over ssh and the forwarded socket | Done |
 | M3 | Versions, conflicts, notes, working copies, offline queue | Done |
-| M4 | PDF reading and metadata lookup | Not started |
+| M4 | PDF reading and metadata lookup | Done |
 | M5 | Backup, restore, check, prune | Not started |
 | M6 | Search by meaning, questions, summaries, tags | Not started |
 | M7 | Migration from Zotero and Papis | Not started |
 | M8 | GUI | Not started, planned separately |
+
+## M4: what was checked
+
+**Which paper is it?** Random open-access PDFs with known DOIs, in many languages:
+
+| Set | Identified | Asks | Wrong |
+|---|---|---|---|
+| 245 papers, used to develop the rules | 199 (81%) | 46 | 0 |
+| 96 fresh papers | 70 (73%) | 26 | 0 |
+| 45 fresh books | 33 (73%) | 12 | 0, after a rule was added for the one mistake |
+| 23 papers turned into scans | 17 | 4, and 2 waited for a service | 0 |
+| 8 books by ISBN | 8 | | 0 |
+
+The goal was no wrong record and at least 75%. All sets together reach 78%. The two fresh sets are slightly below
+the goal, at 73%. The local LLM, which comes with M6, is meant to help with the rest.
+
+| Check | Result |
+|---|---|
+| Damaged, empty and fake PDFs | Added without details; the engine is not affected |
+| Documents with over 1,000 pages | Read to the end |
+| Two papers on one page, a cited work in a footnote, a book and its chapter | bibterm asks instead of guessing |
+| No connection, or a service that does not answer | The item is added and looked up again later |
+| The same file or work again; a PDF for an item from a `.bib` file | Not added twice; the PDF is attached |
+| Text of PDFs in the search | Read by a background process, also over ssh |
+| Highlights and comments in a PDF | Found, with the text they mark |
+| HTTPS | Expired, foreign, self-signed and untrusted certificates are refused. Works without certificates on the system |
+| Building without Python | Works, even with a `python3` that always fails |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
+
+The checks found these mistakes, all fixed: columns of scanned pages were mixed; long scans would have been cut
+off after 20 minutes; a book was taken for its first chapter; MuPDF's build used Python if it was there; a crash
+of the PDF reader could have left parts of a document in the system's crash reports.
+
+Reading a page takes a few milliseconds. Identifying a PDF takes 1 to 5 seconds, nearly all of it waiting for the
+web services. Recognizing a scanned page takes about 3 seconds per language.
 
 ## M3: what was checked
 
@@ -77,7 +112,7 @@ A real network adds its own delay to these.
 
 ## M1: what was checked
 
-`ctest --test-dir build -j8` runs all of this, M2 and M3 in about 15 seconds, except the first and the last three rows.
+`ctest --test-dir build -j8` runs all of this and M2 to M4 in about 15 seconds, except the first and the last three rows.
 
 | Check | Result |
 |---|---|
@@ -103,7 +138,6 @@ an empty library.
 ### Limits for now
 
 - `check --repair` repairs records and history, not PDFs. That needs a backup (M5).
-- Adding a PDF uses its file name as the title. Reading the PDF comes with M4.
 - A name typed as "Jane Doe" is stored that way. BibTeX import turns it into "Doe, Jane".
 - Search ignores case only for unaccented letters in `tag:` and in made-up fields. Normal words also ignore
   accents.
@@ -162,10 +196,9 @@ through doi.org, Open Library and Crossref.
 - A slow or unstable network. The real server is close and fast.
 - Power loss. The tests stop programs, not the computer.
 - Building on ARM. macOS and Windows come later.
-- Books with ISBNs, and text recognition for scanned pages.
+- Real scans, with dirt and crooked pages. The test scans were clean pictures of pages.
 - The local LLM as a lookup step, and calling your llama-server from an engine.
-- The last lookup rule on PDFs it has not seen. It was added after the fresh set showed the problem.
-- Reading highlights and comments from PDFs.
+- The last lookup rule, about books and chapters, on books it has not seen.
 
 ## Waiting for you
 
@@ -173,4 +206,4 @@ Nothing.
 
 ## Next step
 
-M4: reading PDFs, looking up their metadata, and searching their text.
+M5: backup outside the data folder, restore anywhere, repair of damaged files from a backup, and cleaning up.

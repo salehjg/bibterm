@@ -314,18 +314,20 @@ can do, a GUI can do too.
 | Live updates when another client changes something | `changes.wait` |
 | Files, whole or in part, and their versions | `blob.put`, `blob.get`, `file.add`, `file.edit`, `file.commit` |
 | Settling a conflict | `file.pick`, `file.keep-both`, `file.merge` |
-| Previews and a reader: page images, text with positions, outline | `page.image`, `page.text`, `file.outline` |
+| Previews and a reader: page images, text with positions, outline, whole text | `page.image`, `page.text`, `file.outline`, `file.text` |
 | Highlights and comments stored in a PDF | `file.annotations` |
 | Import with suggestions to accept or reject, and duplicates | `item.import`, `item.lookup`, `item.accept`, `item.duplicates` |
-| BibTeX in and out; CSL-JSON and a plain citation later | `bibtex.import`, `bibtex.export` |
+| BibTeX in and out, CSL-JSON out | `bibtex.import`, `bibtex.export`, `csl.export` |
 | AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.run` |
-| Long jobs with progress and cancel | `job.list`, `job.watch`, `job.cancel` |
+| What still waits to be read or looked up | `work.status` |
 | Maintenance | `snapshot.get`, `snapshot.restore`, `check`, `reindex`, `prune` |
 
 - **Live updates** use the change sequence from section 4. A client asks for changes after the last
   number it saw, and the call waits until there are some. Another request ends the wait early.
-- **Long jobs do not block.** A GUI opens a second connection for them. Unfinished work is recorded, so
-  it resumes with the next connection. `bibterm-engine work` can also be run from cron.
+- **Long work does not block.** After answering, the engine starts `bibterm-engine work` if something waits:
+  documents to read for searching, or lookups to repeat. That process works alone, with low priority, and
+  ends when it is done. What waits follows from the data itself, so nothing is lost if it is stopped. It can
+  also be run from cron.
 - **A GUI need not be C++.** The working copies and upload queue are a small client library for C++
   frontends. Others can use the documented protocol directly.
 
@@ -363,44 +365,58 @@ adds search by meaning.
    it is labelled "ISBN" and its check digit is right.
 3. **Look up each ID** at doi.org, or Open Library for ISBNs.
 4. **If no ID passes, search by title** in Crossref and DataCite. The title is taken from the largest
-   text on the first pages, ignoring rotated text such as arXiv's side stamp.
+   text on the first pages, ignoring rotated text such as arXiv's side stamp. Up to three candidates are
+   tried, because the largest text can be the name of the journal.
 5. **If that fails, ask the local LLM** to read the title and authors from page 1, and search again.
 
 **Every result is checked against the PDF before it is applied:**
 
-- An ID printed in the file is accepted if the record's title appears prominently on the first pages,
-  or nearly matches and the authors match too.
+- An ID printed in the file is accepted if the record's title appears there prominently, or nearly matches
+  and the authors match too.
+- The exact title in small print is a citation. It is not accepted, even if the authors match, because many
+  cite their own work.
 - A search result is accepted only if the title matches exactly and at least half the authors appear.
 - If two papers of the same journal share the first page, bibterm asks.
-- Everything else becomes a ranked list of suggestions. LLM output never skips these checks.
+- A document of 50 pages or more is never taken for a chapter. Edited books print the titles and DOIs of
+  their chapters near the front.
+- Everything else becomes a list of suggestions, without those that have nothing in common with the
+  document. LLM output never skips these checks.
 
 ### How well it works
 
-I tested this on 247 random open-access PDFs from OpenAlex, with known DOIs, in 18 languages,
-published from 1883 to 2026. The rules were developed on the first 154. The other 93 were a fresh check.
+I tested this on random open-access PDFs from OpenAlex with known DOIs, in many languages, published from
+1883 to 2026. The rules were developed on the first set. The other two were fetched afterwards.
 
-| Method | Right paper |
-|---|---|
-| Papis's method (first DOI in the raw bytes) | 4 of 247 |
-| First DOI in the extracted text | 123 of 247 |
-| The steps above, without the LLM | 184 of 247 |
+| Set | Identified | Asks | Wrong |
+|---|---|---|---|
+| 245 papers, used to develop the rules | 199 (81%) | 46 | 0 |
+| 96 fresh papers | 70 (73%) | 26 | 0 |
+| 45 fresh books | 33 (73%) | 12 | 0 |
+| **All 386** | **302 (78%)** | **84** | **0** |
 
-- The 184 include 20 found under the DOI of a preprint, journal version or repeat deposit of the same
-  paper.
-- **Nothing wrong was applied with the final rules.** The fresh set exposed one mistake, a page shared
-  by two articles, and the rule for that was added afterwards.
-- For 50 PDFs bibterm would ask you. For 13, Crossref did not answer during the test; bibterm would retry
-  those later.
-- **Perfect automatic results are not possible.** Only 127 of the 247 files contain their own DOI
-  anywhere. The goal is therefore: never apply a wrong record silently, and ask quickly when unsure.
+- 37 of the 302 were found under another DOI of the same work, such as a preprint or a repeat deposit.
+- The books exposed one mistake, a book taken for its own first chapter. The rule for that was added
+  afterwards, so the 0 in that row was not measured on unseen files.
+- When bibterm asks, the right record is among the suggestions in 32 of the 84 cases. In the others, most
+  works are known to these services only under a title in another language, or not at all.
+- Papis's method, the first DOI in the raw bytes, identified 4 of the 247 PDFs of an earlier comparison. The
+  first DOI in the extracted text identified 123.
+- **Scans:** 23 papers were turned into pictures and imported with text recognition. 17 were identified, 4
+  asked, 2 waited for a service, none was wrong.
+- **ISBNs:** 8 of 8 books typed in by ISBN were found.
+- **Perfect automatic results are not possible**, because about half of such files do not contain their own
+  DOI anywhere. The goal is therefore: never apply a wrong record silently, and ask quickly when unsure.
 
-A test set like this becomes part of the project, so a change that lowers the score is noticed. You
-can also run the same test on your own library.
+If a service does not answer, the item is added anyway and looked up again in the background, at most once an
+hour. The test program is part of the project (`lookup_test`), so a change that lowers the score is noticed.
+You can also run it on your own library.
 
 ### Other imports
 
-`bibterm add` also accepts a DOI, arXiv ID, ISBN or `.bib` file. It warns if the item is already in the
-library. A setting turns off online lookup.
+`bibterm add` also accepts a DOI, arXiv ID, ISBN or `.bib` file. If the work is already there, nothing is added
+unless you say `--again`. If it is there without a file, as after importing a `.bib` file, the PDF is attached
+to it. `bibterm duplicates` lists items that seem to be the same work. `bibterm config set lookup=off` turns off
+online lookup. What you type yourself always wins over what is found.
 
 BibTeX is generated from the record. Citation keys are created as author, year and title word, and
 are kept unique.
@@ -450,8 +466,12 @@ extras. PDFium has a freer license but needs Google's own build tools.
 
 Before indexing, the engine rejoins hyphenated words, removes repeated headers and footers, and
 separates the reference list, so that cited titles do not count as content. It flags files with
-little or garbled text. Scanned pages go through text recognition: MuPDF's source includes Tesseract,
-so this should need no Python, only a data file per language. I have not tested it.
+little or garbled text.
+
+**Scans** go through text recognition if you switch it on with the languages you need, such as
+`bibterm config set ocr=eng+deu`. MuPDF's source includes Tesseract, so this needs no Python. The data of a
+language, a few MB, is fetched once and kept in the cache folder. A page takes about 3 seconds with one
+language and longer with two, so a scanned book is read in the background.
 
 ### Search by meaning
 
@@ -552,11 +572,9 @@ built with bibterm. Installed system libraries are ignored, so every machine bui
 | MuPDF 1.28 | PDF text, page images, annotations, text recognition | AGPL |
 | doctest 2.5 | Tests only | MIT |
 
-I tested this outside your project. A small program using the first five libraries, all built from
-source, fetched a real record over HTTPS. It came out at 6 MB and needed only the C library. MuPDF
-built in under 3 minutes on this laptop, and its 14 MB tool also needed only the C library. That build
-left text recognition out. It uses system libraries unless told not to, so that is switched off
-explicitly.
+The engine is 7 MB and `bibterm-pdf` 20 MB, and both need only the C library. Most of the second is MuPDF with
+text recognition, which takes about 3 minutes to build on this laptop. No build step needs Python; a build with
+a `python3` that always fails works too.
 
 MuPDF is licensed under the AGPL, so bibterm uses AGPL-3.0 as well.
 
@@ -574,8 +592,8 @@ libraries need a new bibterm release.
 ### Classes
 
 ```
-src/core/     Database, FileStore, Journal, SearchIndex, Query, BibTeX, small utilities
-src/engine/   Engine, metadata sources, AI client, request handlers, main
+src/core/     Database, FileStore, Journal, SearchIndex, Query, Documents, BibTeX, CSL, small utilities
+src/engine/   Engine, Lookup, AI client, request handlers, main
 src/pdf/      bibterm-pdf, the helper around MuPDF
 src/rpc/      Channel (frames and messages), shared by both programs
 src/client/   client library: Client, Workspace (working copies), Backup
@@ -589,21 +607,24 @@ tests/        unit tests and end-to-end tests
 | `FileStore` | Write, read and verify file contents by hash |
 | `Journal`, `SearchIndex` | Follow the change sequence; both can be rebuilt |
 | `Engine` | The operations and rules: types, collections, versions, conflicts |
-| `MetadataSource` | Base class for the DOI, ISBN, title, LLM and helper sources |
-| `Matcher` | Checks a found record against the PDF; the only place that accepts one |
+| `Documents` | Runs `bibterm-pdf` and keeps the text of each file |
+| `Lookup` | Asks the web services and checks a found record against the document; the only place that accepts one |
 | `Channel` | Frames over a pair of file descriptors |
 | `Server`, `Client` | Method dispatch on one side, typed calls on the other |
 | `Workspace` | Working copies and the upload queue |
 
-Inheritance is used only where behavior really differs: `MetadataSource`, and a small `Follower` base
-for the journal and search index. Item types are data. Pipes, ssh and sockets are all file
-descriptors, so one `Channel` class covers them.
+There is no inheritance so far. Item types are data, the web services differ only in one function each, and
+pipes, ssh and sockets are all file descriptors, so one `Channel` class covers them.
 
 ## 12. CLI
 
 ```
 bibterm connect HOST | --local | --socket PATH    --data DIR
-bibterm add FILE|DOI|ARXIV|ISBN|BIB     --type --to COLLECTION --tag
+bibterm add FILE|DOI|ARXIV|ISBN|BIB     --type --to COLLECTION --tag --again
+bibterm lookup ITEM                     look it up again
+bibterm accept ITEM                     NUMBER | DOI | none
+bibterm duplicates
+bibterm text | annotations ITEM
 bibterm search QUERY                    --sort --json
 bibterm show | set | tag | rm ITEM
 bibterm attach | detach | rename | get | open | note ITEM
@@ -611,7 +632,7 @@ bibterm count tag|type|year|field...    QUERY
 bibterm sync | status                   --clean
 bibterm versions | resolve ITEM FILE    --pick ID | --keep-both | --merge PATH
 bibterm lib | coll | type | saved | config   ls, add, edit, rm
-bibterm bib QUERY -o refs.bib
+bibterm bib QUERY -o refs.bib           --csl
 bibterm ai search | ask "QUESTION"        --in COLLECTION
 bibterm ai summary | tags ITEM
 bibterm undo | history ITEM
@@ -623,6 +644,7 @@ bibterm watch
 
 bibterm-engine init --data DIR
 bibterm-engine rebuild
+bibterm-engine work
 bibterm-engine --listen PATH
 ```
 
