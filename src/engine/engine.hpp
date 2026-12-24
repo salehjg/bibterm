@@ -1,0 +1,70 @@
+#pragma once
+// All operations and rules. Frontends reach it only through the protocol in server.cpp.
+
+#include "core/database.hpp"
+#include "core/file_store.hpp"
+#include "core/journal.hpp"
+#include "core/search_index.hpp"
+
+namespace bt {
+
+class Engine {
+  public:
+    explicit Engine(const fs::path& data);
+
+    // Rebuilds the database from the journal. The old database is kept under another name.
+    static json rebuild(const fs::path& data);
+
+    // Records of every kind: item, library, collection, type, search, setting.
+    // `ref` is an ID; for items also a citation key or the start of an ID.
+    json get(const std::string& kind, const std::string& ref);
+    json list(const std::string& kind);
+    json create(const std::string& kind, json record, const json& files = json::array());
+    // Each change is {"path", "old", "new"}, or {"path", "add"} / {"path", "remove"} for lists. An edit is
+    // refused with a conflict if an old value no longer matches, so nobody overwrites what they have not
+    // seen.
+    json edit(const std::string& kind, const std::string& ref, const json& changes);
+    void remove(const std::string& kind, const std::string& ref);
+    json history(const std::string& kind, const std::string& ref);
+    json undo(const std::string& kind, const std::string& ref);  // of the last change
+
+    json search(const std::string& query, const std::string& sort, int limit, int offset);
+    json count(const std::string& query, const std::string& by);
+    // Finds a collection by its path, such as "HPC/GPU", and creates what is missing if asked to.
+    json collection(const std::string& library, const std::string& path, bool create);
+    json type(const std::string& id);  // with everything it inherits
+
+    json add_file(const std::string& ref, const json& file);
+    json import_bibtex(const std::string& input, const json& defaults);
+    std::string export_bibtex(const std::string& query);
+
+    json check(bool repair);
+    void reindex() { index_.rebuild(); }
+
+    FileStore& files() { return files_; }
+    std::string device = "unknown";  // recorded with every change
+
+  private:
+    template <class F>
+    auto write(F&& change);
+    json save(const std::string& kind, json record);
+    void validate(const std::string& kind, json& record);
+    void validate_item(json& item);
+    std::string find_id(const std::string& kind, const std::string& ref);
+    std::vector<std::string> names(const std::string& kind, const std::string& name);
+    std::vector<std::string> with_children(const std::string& collection);
+    std::string free_citekey(const std::string& wanted, const std::string& id);
+    json file_entry(const json& file);
+    Query parse(const std::string& query);
+    void catch_up();
+
+    fs::path data_;
+    FileLock in_use_;                  // shared by all engines; a rebuild needs it alone
+    std::optional<FileLock> opening_;  // held only while the constructor runs
+    Database db_;
+    FileStore files_;
+    Journal journal_;
+    SearchIndex index_;
+};
+
+}  // namespace bt

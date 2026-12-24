@@ -1,0 +1,207 @@
+#include "core/search_index.hpp"
+
+#include <algorithm>
+#include <map>
+#include <set>
+
+namespace bt {
+
+static constexpr int kVersion = 1;  // raise it when the tables below change; the index is then rebuilt
+
+std::vector<json> current_versions(const json& file) {
+    std::set<std::string> replaced;
+    for (auto& version : file.at("versions"))
+        for (auto& parent : version.at("parents")) replaced.insert(parent);
+    std::vector<json> out;
+    for (auto& version : file.at("versions"))
+        if (!replaced.contains(version.at("id"))) out.push_back(version);
+    return out;
+}
+
+static std::unique_ptr<Sqlite> open_index(const fs::path& path) {
+    auto sql = std::make_unique<Sqlite>(path, false);
+    auto version = [&] {
+        auto row = sql->query("PRAGMA user_version");
+        row.step();
+        return row.num(0);
+    };
+    if (version() != kVersion) {
+        Transaction transaction(*sql);
+        if (version() != kVersion) {  // another engine may have been faster
+            sql->exec(R"(
+                DROP TABLE IF EXISTS item; DROP TABLE IF EXISTS words; DROP TABLE IF EXISTS state;
+                CREATE TABLE item (rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, library TEXT, type TEXT, citekey TEXT,
+                    title TEXT, author TEXT, date TEXT, added TEXT, modified TEXT, trashed INT, conflict INT, json TEXT);
+                CREATE VIRTUAL TABLE words USING fts5(title, author, other, note, text,
+                    content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
+                CREATE TABLE state (last_change INT);
+                INSERT INTO state VALUES (0);)");
+            sql->exec("PRAGMA user_version = " + std::to_string(kVersion));
+        }
+        transaction.commit();
+    }
+    return sql;
+}
+
+SearchIndex::SearchIndex(const fs::path& path, Database& db, const FileStore& files)
+    : path_(path), db_(db), files_(files) {
+    try {
+        FileLock lock(path_.string() + ".lock");
+        sql_ = open_index(path_);
+    } catch (const Error& e) {
+        if (e.code != "damaged") throw;
+        rebuild();
+    }
+}
+
+// Other engines may still have the old file open. They go on using it, which is fine: it has no name any
+// more.
+void SearchIndex::rebuild() {
+    {
+        FileLock lock(path_.string() + ".lock");
+        sql_.reset();
+        for (auto suffix : {"", "-wal", "-shm"}) fs::remove(path_.string() + suffix);
+        sql_ = open_index(path_);
+    }
+    update();
+}
+
+// The index is only a cache: if it is damaged, make a new one and try again.
+template <class F>
+auto SearchIndex::healing(F&& action) {
+    try {
+        return action();
+    } catch (const Error& e) {
+        if (e.code != "damaged") throw;
+    } catch (const json::parse_error&) {
+    }
+    rebuild();
+    return action();
+}
+
+void SearchIndex::catch_up() {
+    healing([&] { update(); });
+}
+
+void SearchIndex::update() {
+    auto last = [&] {
+        auto row = sql_->query("SELECT last_change FROM state");
+        row.step();
+        return row.num(0);
+    };
+    const int64_t target = db_.last_change();
+    if (last() == target) return;
+    Transaction transaction(*sql_);
+    int64_t from = last();
+    if (from > target) from = 0;  // the database was replaced by an older one
+    if (from == 0) sql_->exec("DELETE FROM item; INSERT INTO words(words) VALUES ('delete-all');");
+    auto row = db_.sql.query("SELECT DISTINCT id FROM change WHERE seq > ? AND kind = 'item'", from);
+    while (row.step()) index(row.str(0));
+    sql_->run("UPDATE state SET last_change = ?", target);
+    transaction.commit();
+}
+
+static std::string joined(const json& value) {
+    if (value.is_string()) return value;
+    if (!value.is_array()) return value.is_null() ? "" : text(value);
+    std::string out;
+    for (auto& part : value) out += (out.empty() ? "" : "; ") + joined(part);
+    return out;
+}
+
+std::string SearchIndex::note_text(const json& item) const {
+    std::string out;
+    for (auto& file : item.at("files")) {
+        if (file.at("role") != "note") continue;
+        for (auto& version : current_versions(file))
+            if (files_.has(version.at("hash"))) out += read_file(files_.path(version.at("hash"))) + "\n";
+    }
+    return out;
+}
+
+void SearchIndex::index(const std::string& id) {
+    std::optional<json> item;
+    try {
+        item = db_.get("item", id);
+    } catch (const Error& e) {
+        if (e.code != "damaged") throw;
+        return;  // keep what the index has, if anything; one damaged item must not stop the others
+    }
+    int64_t rowid = 0;
+    if (auto row = sql_->query("SELECT rowid FROM item WHERE id = ?", id); row.step()) rowid = row.num(0);
+    if (rowid) {
+        sql_->run("DELETE FROM words WHERE rowid = ?", rowid);
+        sql_->run("DELETE FROM item WHERE rowid = ?", rowid);
+    }
+    if (!item) return;
+    const json& fields = item->at("fields");
+    auto field = [&](const char* name) { return fields.contains(name) ? joined(fields.at(name)) : ""; };
+    std::string other = item->value("citekey", "") + "\n" + joined(item->at("tags"));
+    for (auto& [name, value] : fields.items())
+        if (name != "title" && name != "author") other += "\n" + joined(value);
+    bool conflict =
+        std::ranges::any_of(item->at("files"), [](auto& f) { return current_versions(f).size() > 1; });
+    sql_->run(
+        "INSERT INTO item (id, library, type, citekey, title, author, date, added, modified, trashed, "
+        "conflict, json) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        id, item->value("library", ""), item->value("type", ""), item->value("citekey", ""), field("title"),
+        field("author"), field("date"), item->value("created", ""), item->value("modified", ""),
+        item->value("trashed", false) ? 1 : 0, conflict ? 1 : 0, text(*item));
+    sql_->run(
+        "INSERT INTO words (rowid, title, author, other, note, text) "
+        "VALUES ((SELECT rowid FROM item WHERE id = ?), ?, ?, ?, ?, '')",
+        id, field("title"), field("author"), other, note_text(*item));
+}
+
+static Statement select(Sqlite& sql, const std::string& before, const Query& query,
+                        const std::string& after) {
+    Statement row = sql.query(before + " WHERE " + query.condition + " " + after);
+    for (auto& value : query.values) row.bind(value);
+    return row;
+}
+
+json SearchIndex::search(const Query& query, const std::string& sort, int limit, int offset) {
+    static const std::set<std::string> columns{"title",    "author",  "date", "added",
+                                               "modified", "citekey", "type"};
+    const bool descending = sort.starts_with('-');
+    const std::string column = descending ? sort.substr(1) : sort;
+    if (!columns.contains(column)) throw Error("invalid", "cannot sort by " + column);
+    return healing([&]() -> json {
+        json items = json::array();
+        auto row = select(*sql_, "SELECT json FROM item", query,
+                          "ORDER BY " + column + " COLLATE NOCASE" + (descending ? " DESC" : "") +
+                              ", rowid LIMIT ? OFFSET ?");
+        row.bind(limit, offset);
+        while (row.step()) items.push_back(json::parse(row.str(0)));
+        auto total = select(*sql_, "SELECT count(*) FROM item", query, "");
+        total.step();
+        return {{"total", total.num(0)}, {"items", items}};
+    });
+}
+
+json SearchIndex::count(const Query& query, const std::string& by) {
+    static const std::map<std::string, std::pair<std::string, std::string>> sources{
+        // what to count: {table to join, expression}
+        {"type", {"", "item.type"}},
+        {"library", {"", "item.library"}},
+        {"year", {"", "substr(item.date, 1, 4)"}},
+        {"tag", {", json_each(item.json, '$.tags') AS e", "e.value"}},
+        {"collection", {", json_each(item.json, '$.collections') AS e", "e.value"}},
+        {"field", {", json_each(item.json, '$.fields') AS e", "e.key"}}};
+    auto source = sources.find(by);
+    if (source == sources.end()) throw Error("invalid", "cannot count by " + by);
+    auto& [join, value] = source->second;
+    return healing([&, &join = join, &value = value] {
+        // Filter first, so that names in the condition cannot clash with those of json_each.
+        auto row =
+            select(*sql_, "SELECT " + value + ", count(*) FROM (SELECT type, library, date, json FROM item",
+                   query, ") AS item" + join + " GROUP BY 1 ORDER BY 2 DESC, 1");
+        json out = json::array();
+        while (row.step())
+            if (!row.str(0).empty()) out.push_back({{"value", row.str(0)}, {"count", row.num(1)}});
+        return out;
+    });
+}
+
+}  // namespace bt

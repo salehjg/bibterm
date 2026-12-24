@@ -1,0 +1,6 @@
+BasedOnStyle: Google
+IndentWidth: 4
+AccessModifierOffset: -2
+ColumnLimit: 110
+AllowShortFunctionsOnASingleLine: All
+IncludeBlocks: Preserve

@@ -1,0 +1,133 @@
+#include "core/util.hpp"
+
+#include <fcntl.h>
+#include <mbedtls/sha256.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
+#include <ctime>
+#include <fstream>
+#include <random>
+
+namespace bt {
+
+void fail_errno(const std::string& what) { throw Error("failed", what + ": " + std::strerror(errno)); }
+
+struct Sha256::Context {
+    mbedtls_sha256_context sha;
+};
+
+Sha256::Sha256() : context_(std::make_unique<Context>()) {
+    mbedtls_sha256_init(&context_->sha);
+    mbedtls_sha256_starts(&context_->sha, 0);
+}
+
+Sha256::~Sha256() { mbedtls_sha256_free(&context_->sha); }
+
+void Sha256::update(std::string_view data) {
+    mbedtls_sha256_update(&context_->sha, reinterpret_cast<const unsigned char*>(data.data()), data.size());
+}
+
+std::string Sha256::hex() {
+    unsigned char sum[32];
+    mbedtls_sha256_finish(&context_->sha, sum);
+    std::string out;
+    for (unsigned char byte : sum) {
+        out += "0123456789abcdef"[byte >> 4];
+        out += "0123456789abcdef"[byte & 15];
+    }
+    return out;
+}
+
+std::string sha256(std::string_view data) {
+    Sha256 sum;
+    sum.update(data);
+    return sum.hex();
+}
+
+std::string new_id() {
+    std::random_device random;  // the system's random source, so IDs from two machines do not collide
+    std::string id;
+    while (id.size() < 16) id += "0123456789abcdefghjkmnpqrstvwxyz"[random() % 32];
+    return id;
+}
+
+bool is_slug(std::string_view s) {
+    return !s.empty() && s.size() <= 64 && s.front() != '-' &&
+           s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789-") == s.npos;
+}
+
+std::string now() {
+    std::time_t t = std::time(nullptr);
+    std::tm utc{};
+    gmtime_r(&t, &utc);
+    char buffer[32];
+    std::strftime(buffer, sizeof buffer, "%Y-%m-%dT%H:%M:%SZ", &utc);
+    return buffer;
+}
+
+std::string lower(std::string s) {
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return s;
+}
+
+std::string text(const json& value) { return value.dump(-1, ' ', false, json::error_handler_t::replace); }
+
+FileLock::FileLock(const fs::path& path, Mode mode)
+    : fd_(open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600)) {
+    if (fd_ < 0) fail_errno("cannot open " + path.string());
+    while (flock(fd_, mode == shared ? LOCK_SH : mode == exclusive ? LOCK_EX : LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EINTR) continue;
+        const bool busy = errno == EWOULDBLOCK;
+        close(fd_);
+        if (busy) throw Error("conflict", "the data folder is in use; close all clients first");
+        fail_errno("cannot lock " + path.string());
+    }
+}
+
+FileLock::~FileLock() { close(fd_); }
+
+std::string read_file(const fs::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) fail_errno("cannot read " + path.string());
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+void write_all(int fd, std::string_view data) {
+    while (!data.empty()) {
+        ssize_t n = write(fd, data.data(), data.size());
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) fail_errno("write failed");
+        data.remove_prefix(static_cast<size_t>(n));
+    }
+}
+
+void sync_folder(const fs::path& folder) {
+    int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) fail_errno("cannot open " + folder.string());
+    fsync(fd);
+    close(fd);
+}
+
+void write_file(const fs::path& path, std::string_view data) {
+    fs::path temporary = path;
+    temporary += "." + new_id();
+    int fd = open(temporary.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+    if (fd < 0) fail_errno("cannot create " + temporary.string());
+    try {
+        write_all(fd, data);
+        if (fsync(fd) != 0) fail_errno("cannot flush " + temporary.string());
+        close(fd);
+        fs::rename(temporary, path);
+    } catch (...) {
+        close(fd);
+        fs::remove(temporary);
+        throw;
+    }
+    sync_folder(path.parent_path());
+}
+
+}  // namespace bt

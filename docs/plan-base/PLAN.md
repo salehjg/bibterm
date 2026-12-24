@@ -1,0 +1,684 @@
+# bibterm: design plan
+
+A bibliography and file manager with a separate engine and frontends. The engine lives with your
+files, usually on a server. Clients on any number of machines reach it through ssh.
+
+The project folder is still called `zoterm`, an earlier working name. Status is tracked in
+[PROGRESS.md](PROGRESS.md).
+
+## 1. Goals and limits
+
+- **The engine does all the work.** Any frontend, CLI or GUI, gets everything it needs from the same
+  protocol. The CLI comes first.
+- **No network server.** Nothing listens on a network port. ssh and Tailscale, which you manage,
+  provide access, encryption and login.
+- **One machine is the simple case.** Install both programs and run them, with no setup.
+- **No silent data loss**, whatever two clients do at the same time.
+- **One data folder holds everything**, at a location you choose. It can be moved or restored to
+  another path or machine and still work.
+- **Damage is detected and repairable**, not only avoided.
+- **Builds from source.** CMake downloads and builds every library it needs.
+- **Small code.** Anything that can be data is data, not a class.
+
+**Access is ssh's job.** The engine has no users, passwords or permissions. Whoever can log in over ssh
+as the account that owns the data folder can use it. Each person who installs bibterm manages that
+themselves.
+
+**Linux comes first.** macOS and Windows come later, so code that depends on the operating system stays in
+a few small files.
+
+## 2. What Papis and Zotero do
+
+I read the current sources of both (December 2026).
+
+| Topic | Papis | Zotero | bibterm |
+|---|---|---|---|
+| Source of truth | `info.yaml` in one folder per item | SQLite, plus a storage folder | SQLite, plus files stored by hash |
+| Search index | Rebuildable cache | The same SQLite database | Separate, rebuildable SQLite file |
+| Two writers | Rewrites the YAML in place, with no lock | One app owns the database | Transactions, compare before write |
+| File conflict | Left to you; optional git support | Detected by hash, then you keep one side | Both versions kept until you decide |
+| Custom types | `type` is a free text field | Tables exist, marked "shouldn't be used yet" | JSON definitions you can edit |
+| Identifying a PDF | First DOI in the raw file bytes | Sends five pages of words, positions and fonts to its own service | Several clues, looked up and checked against the PDF |
+
+Papis's method is weak because text inside a PDF is usually compressed. Zotero's is much better, but
+the deciding part runs on its server, and I found no public source for it. Section 8 describes what
+bibterm does instead and how it scored.
+
+Papis is GPL and Zotero is AGPL. This design borrows ideas from them, not code.
+
+## 3. Architecture
+
+```
+ laptop                                      server (or the same machine)
+┌────────────────────┐    ssh stdin/stdout   ┌──────────────────────────────┐
+│ bibterm (CLI)      │◄─────────────────────►│ bibterm-engine               │
+│ later: GUI         │   or forwarded socket │  database, files, index      │
+│ working copies     │                       │  import, search, AI, BibTeX  │
+└────────────────────┘                       └──────────────┬───────────────┘
+                                                            │ 127.0.0.1:8080
+                                                      llama-server (your llm tool)
+```
+
+There are two main programs:
+
+- `bibterm-engine` owns the data folder. It is the only program that reads or writes it, apart from the
+  small `bibterm-pdf` helper it starts to read a PDF.
+- `bibterm` is the CLI. It holds only a connection address and working copies of files you opened.
+
+### How a client connects
+
+1. **Same machine:** the client starts `bibterm-engine --stdio` as a child process.
+2. **Over ssh (default for remote):** the client runs `ssh HOST bibterm-engine --stdio`. This is how
+   git and rsync work. The engine exits with the client, so there is no daemon to maintain.
+3. **Forwarded socket (optional):** `bibterm-engine --listen PATH` serves a Unix socket that only
+   your user can open. You forward it with `ssh -L local.sock:remote.sock HOST`. This suits a GUI
+   that stays connected.
+
+All three carry the same bytes. Each connection gets its own engine process, so correctness comes
+from database transactions and never from shared memory.
+
+## 4. Storage
+
+### The data folder
+
+```
+<data>/
+  bibterm.db                   all records and their history (SQLite)
+  files/ab/<sha256>           PDFs and every other file, never modified
+  journal/000000000001.jsonl  second copy of every change, as plain text; named after its first change
+  cache/                      search index and extracted text; safe to delete
+```
+
+**You choose where it is.** The first of these that is set wins: `--data DIR`, the `BIBTERM_DATA`
+variable, the engine's own config file, then `~/.local/share/bibterm`. `bibterm-engine init --data DIR`
+writes the config file, which lives outside the data folder in `~/.config/bibterm/`.
+
+**It never stores where a file is.** A record holds a file's hash, and the engine works out
+`files/ab/<sha256>` from that. The folder an imported file came from is not kept, only its name. The
+data folder does not know its own location, so it can be moved or restored anywhere. The only path a
+setting may hold is the AI key's, relative to your home folder (see Settings below).
+
+The data folder must be on a local disk of the engine's machine, because SQLite's locking is
+unreliable on network filesystems.
+
+### Why a database, and how unknown fields work
+
+An earlier draft used one JSON file per item. SQLite is the better choice: a change to several
+records either happens fully or not at all, and there is no separate index to keep in step with the
+truth. PDFs stay as ordinary files.
+
+Fields do not need to be known in advance. All records share one table, and each stores its content
+as JSON:
+
+```sql
+CREATE TABLE record (kind TEXT, id TEXT, citekey TEXT UNIQUE, json TEXT, sum TEXT, PRIMARY KEY (kind, id));
+CREATE TABLE change (seq INTEGER PRIMARY KEY, time TEXT, device TEXT, kind TEXT, id TEXT, json TEXT, sum TEXT);
+```
+
+A new field such as `gpu-model` is just another key, with no change to the database. Every key is
+searchable by name, and every value is in the text index. I tested this with 20,000 items that used
+300 made-up field names, on a RAM disk:
+
+| Search | Time |
+|---|---|
+| A word anywhere, in any field | 1 ms |
+| Part of a value in one made-up field | 42 ms |
+| An exact value in any field | 44 ms |
+
+The citation key has its own column, so it is unique and found directly.
+
+**One sequence keeps the copies in step.** Each edit writes the record and a `change` row in the same
+transaction. The journal and the search index both follow `change.seq`. If the engine dies before
+they catch up, the next start continues from the last number they saw. The `change` table is also
+the edit history, so metadata edits can be undone.
+
+**Why names are safe.** Titles and original filenames never become paths. Records have random
+lowercase IDs, and files are named by SHA-256. When you want a readable tree, `bibterm export DIR`
+writes one with cleaned names.
+
+### Protection against damage and loss
+
+| Threat | Protection |
+|---|---|
+| The engine or ssh is killed during a write | SQLite transactions. In a prototype I killed 30 writers; none of about 278,000 confirmed writes was lost |
+| Power loss | Full flushing on commit. A file is flushed before any record refers to it |
+| A record is silently damaged | A checksum per record finds it; the journal repairs it |
+| The database is destroyed or lost | The engine refuses to start an empty one; `bibterm-engine rebuild` restores it from the journal |
+| The journal is damaged or lost | It is written again from the database |
+| A PDF is silently damaged | Its content no longer matches its name; `check --repair-from BACKUP` restores it |
+| The search index is damaged | It is rebuilt |
+| Something is deleted by mistake | Trash and history; file contents stay until `prune` |
+| The disk is full | The write fails and is rolled back |
+| The disk or server is lost | Only a backup elsewhere helps, so `bibterm status` warns when the last one is old |
+
+The record checksum matters. I changed single bytes inside records 40 times: SQLite's own integrity
+check noticed none of them, and the checksum noticed all 40.
+
+The journal protects against a damaged database, not a dead disk, because both are on the same one.
+
+### An item
+
+```json
+{
+  "id": "k7m2qx9d4hwt1c8r",
+  "rev": 5,
+  "library": "main",
+  "type": "journal-article",
+  "citekey": "waskom2021seaborn",
+  "fields": {
+    "title": "seaborn: statistical data visualization",
+    "author": ["Waskom, Michael"],
+    "date": "2021-04-06",
+    "journal": "Journal of Open Source Software",
+    "doi": "10.21105/joss.03021",
+    "gpu-model": "any field you like"
+  },
+  "tags": ["plotting"],
+  "collections": ["c3n8v5z0a2kd7f1m"],
+  "files": [
+    {
+      "id": "p4x8", "name": "paper.pdf", "role": "main",
+      "versions": [
+        {"id": "a81f", "hash": "9f2c…", "size": 482113, "parents": [], "device": "laptop", "time": "2026-12-24T16:00:00Z"}
+      ]
+    }
+  ]
+}
+```
+
+- Field names follow BibTeX, so export is almost direct and `bibterm set` uses names you know.
+- **A note is a file with the role `note`** containing Markdown. Notes therefore get versions,
+  conflict handling and offline editing without extra code.
+- An item can be in several collections. Collections nest through `parent`. Deleting a collection
+  never deletes items.
+
+### An item type
+
+```json
+{
+  "id": "workshop-paper",
+  "name": "Workshop paper",
+  "extends": "conference-paper",
+  "fields": ["workshop"]
+}
+```
+
+Types inherit everything through `extends`: suggested fields, and `bibtex`, the entry type for export.
+`aliases` lists further entry types that import recognizes. An entry type that no item type knows is
+kept in the field `entrytype`, so export gives it back. A type suggests fields; it does not forbid others. The
+initial set is journal article, conference paper, workshop paper, preprint, book, book chapter,
+thesis, report, presentation, source code, dataset, web page and other. They are records like any
+other, so you can edit them and backups include them. A type in use cannot be deleted.
+
+### Settings
+
+Every preference is a record in the database, so it is backed up and shared by all clients. Three
+things stay outside the data folder because they belong to one machine: the data folder's location,
+each client's connection address, and the AI key.
+
+Settings cannot contain absolute paths. The AI key is given as an environment variable or a path
+under `~/`, and external commands by name. If one is missing on a new machine, only that feature is
+off and the engine says why.
+
+## 5. Simultaneous clients and conflicts
+
+### Records
+
+Every write is one database transaction. A crash leaves either the old record or the new one, and
+other clients wait a moment for their turn.
+
+An edit names each field it changes, with the value the client last saw:
+
+```json
+{"path": "/fields/title", "old": "Seaborn", "new": "seaborn: statistical data visualization"}
+```
+
+The engine applies the edit only if every `old` value still matches. Edits to different fields both
+succeed. Edits to the same field return a conflict that shows both values. Tags and collections are
+added or removed one at a time, so two clients can tag the same item.
+
+### Files and notes
+
+Contents are never overwritten. Each upload adds a version that names its parent:
+
+```
+A ──► B (laptop)
+ └──► C (desktop)      two current versions: the item is flagged
+```
+
+You then choose one of these:
+
+- **Merge:** upload a merged file whose parents are B and C. For text, the client can prepare a
+  three-way merge in your editor.
+- **Pick one:** it becomes current, and the other stays in the history.
+- **Keep both:** the second becomes a separate file on the same item.
+
+PDF annotations cannot be merged automatically. For PDFs the choices are to pick one, keep both, or
+merge by hand.
+
+Old versions are removed only by `bibterm prune`, which lists what it will delete first. It never
+removes contents uploaded within the last day, so it cannot break an upload in progress.
+
+### Editing on your own machine
+
+1. `bibterm open ITEM` downloads the file into a working folder and opens it in your viewer.
+2. You read, annotate and save as usual.
+3. `bibterm sync` uploads files whose hash changed, as new versions based on the one you opened.
+
+`bibterm note ITEM` does all three steps around your editor. Without a connection, changed files wait
+in the working folder and `bibterm status` lists them. A changed working copy is never deleted or
+replaced. If a connection drops after an upload, retrying does not create a duplicate.
+
+Working copies are tied to the library's ID, not to a server name or path. After you restore onto
+another server, waiting edits still reach the right library. If the restored backup is older than the
+version you edited, your upload is kept as a separate version and flagged.
+
+### Walkthrough
+
+| Situation | Result |
+|---|---|
+| Two clients edit different fields | Both edits are saved |
+| Two clients edit the same field | The second gets a conflict showing both values |
+| Two devices edit the same note | Two versions, item flagged, three-way merge offered |
+| A PDF is annotated offline while the server copy changes | Two versions, item flagged |
+| The engine is killed during a write | The old or new record survives; journal and index catch up at the next start |
+| ssh drops during an upload | The partial upload is discarded and the working copy stays queued |
+
+## 6. Protocol: everything a frontend needs
+
+Messages use JSON-RPC 2.0. Each frame has a one-byte kind (JSON or binary) and a four-byte length.
+File contents travel as binary frames after the JSON message that announces their size, so large
+files are streamed and not loaded into memory.
+
+The engine first sends a short marker, and the client skips anything before it. Text printed by a
+remote shell's startup files therefore cannot corrupt the stream. A `hello` call then checks the
+protocol version, lists what this engine can do, and gives the device name used in file versions.
+
+**Rule: a frontend only displays things and passes on what the user does.** Search, import, conflict
+rules, BibTeX and AI all live in the engine. The CLI uses only this public protocol, so whatever it
+can do, a GUI can do too.
+
+| A frontend needs | Methods |
+|---|---|
+| Read and edit any record, with history and undo | `record.get`, `.list`, `.create`, `.edit`, `.remove`, `.history`, `.undo` |
+| Fast lists: pages, sorting and totals | `item.search` |
+| Counts and completion: tags, types, years, libraries, collections, fields | `item.count` |
+| Forms for any item type; collections by path | `type.get`, `collection.find` |
+| Live updates when another client changes something | `changes.wait` |
+| Files, whole or in part, and their versions | `blob.put`, `blob.get`, `file.add`, `file.commit`, `file.resolve` |
+| Previews and a reader: page images, text with positions, outline | `page.image`, `page.text`, `file.outline` |
+| Highlights and comments stored in a PDF | `file.annotations` |
+| Import with suggestions to accept or reject, and duplicates | `item.import`, `item.lookup`, `item.accept`, `item.duplicates` |
+| BibTeX in and out; CSL-JSON and a plain citation later | `bibtex.import`, `bibtex.export` |
+| AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.run` |
+| Long jobs with progress and cancel | `job.list`, `job.watch`, `job.cancel` |
+| Maintenance | `snapshot.get`, `snapshot.restore`, `check`, `reindex`, `prune` |
+
+- **Live updates** use the change sequence from section 4. A client asks for changes after the last
+  number it saw, and the call waits until there are some.
+- **Long jobs do not block.** A GUI opens a second connection for them. Unfinished work is recorded, so
+  it resumes with the next connection. `bibterm-engine work` can also be run from cron.
+- **A GUI need not be C++.** The working copies and upload queue are a small client library for C++
+  frontends. Others can use the documented protocol directly.
+
+Citations in thousands of journal styles need a separate style processor. That is left for later;
+BibTeX and CSL-JSON cover LaTeX, Typst and Pandoc.
+
+## 7. Search
+
+Words are combined with AND. `OR`, parentheses and `-` for "not" are supported.
+
+```
+sparse "matrix multiplication" author:davis year:2015..2022 -tag:read
+(type:thesis OR type:book) in:HPC/GPU has:note
+is:conflict
+```
+
+- **Text:** plain words search titles, authors, fields, notes and the text of PDFs. `title:`,
+  `author:`, `note:` and `text:` limit the search.
+- **Filters:** `tag:`, `type:`, `lib:`, `year:`, `added:`, `modified:`, `has:`, `is:` and any field
+  name. `in:` includes subcollections.
+- **Saved searches:** use one as `@name` inside any query.
+- **Trash:** items in the trash are left out unless the query says `is:trashed`.
+
+A small parser turns this into SQL with bound values. SQLite's FTS5 handles the text part. Section 9
+adds search by meaning.
+
+## 8. Import and metadata
+
+### How a PDF is identified
+
+1. **Read the PDF.** `bibterm-pdf` returns the text of each page with positions and font sizes, plus the
+   file's metadata and links. It is a separate process with time and memory limits, so a damaged PDF
+   cannot take the engine down.
+2. **Collect clues.** arXiv ID, DOIs in the metadata, text and links, and ISBNs. An ISBN counts only if
+   it is labelled "ISBN" and its check digit is right.
+3. **Look up each ID** at doi.org, or Open Library for ISBNs.
+4. **If no ID passes, search by title** in Crossref and DataCite. The title is taken from the largest
+   text on the first pages, ignoring rotated text such as arXiv's side stamp.
+5. **If that fails, ask the local LLM** to read the title and authors from page 1, and search again.
+
+**Every result is checked against the PDF before it is applied:**
+
+- An ID printed in the file is accepted if the record's title appears prominently on the first pages,
+  or nearly matches and the authors match too.
+- A search result is accepted only if the title matches exactly and at least half the authors appear.
+- If two papers of the same journal share the first page, bibterm asks.
+- Everything else becomes a ranked list of suggestions. LLM output never skips these checks.
+
+### How well it works
+
+I tested this on 247 random open-access PDFs from OpenAlex, with known DOIs, in 18 languages,
+published from 1883 to 2026. The rules were developed on the first 154. The other 93 were a fresh check.
+
+| Method | Right paper |
+|---|---|
+| Papis's method (first DOI in the raw bytes) | 4 of 247 |
+| First DOI in the extracted text | 123 of 247 |
+| The steps above, without the LLM | 184 of 247 |
+
+- The 184 include 20 found under the DOI of a preprint, journal version or repeat deposit of the same
+  paper.
+- **Nothing wrong was applied with the final rules.** The fresh set exposed one mistake, a page shared
+  by two articles, and the rule for that was added afterwards.
+- For 50 PDFs bibterm would ask you. For 13, Crossref did not answer during the test; bibterm would retry
+  those later.
+- **Perfect automatic results are not possible.** Only 127 of the 247 files contain their own DOI
+  anywhere. The goal is therefore: never apply a wrong record silently, and ask quickly when unsure.
+
+A test set like this becomes part of the project, so a change that lowers the score is noticed. You
+can also run the same test on your own library.
+
+### Other imports
+
+`bibterm add` also accepts a DOI, arXiv ID, ISBN or `.bib` file. It warns if the item is already in the
+library. A setting turns off online lookup.
+
+BibTeX is generated from the record. Citation keys are created as author, year and title word, and
+are kept unique.
+
+### If Python is ever needed
+
+Nothing in this plan needs it. The likely reason to add it later is a publisher-specific scraper. The
+rules would be:
+
+- **Python is never embedded in the engine.** That would tie the engine to one Python version and to
+  whatever environment is active.
+- **It is an optional helper program.** The engine sends it JSON and reads CSL-JSON back. Any language
+  works, including Zotero's translation server. If the helper fails, only that lookup is skipped.
+- **Each helper gets its own venv**, in `~/.local/share/bibterm-helpers/`, outside the data folder. The
+  list of packages is a setting, so the venv can be recreated on a new machine.
+- **It is started by the full path of the venv's Python, with `-I`.** Nothing is ever activated.
+
+Clashes are real with a careless setup, and these rules avoid them:
+
+| Situation | Careless setup | With these rules |
+|---|---|---|
+| Another venv is active | `python3` runs the other venv's Python (tested) | The full path still runs ours (tested) |
+| conda is active | `python3` is conda's, for the same reason | As above |
+| `PYTHONPATH` is set | A foreign module replaced a standard one (tested) | `-I` ignores it (tested) |
+| The venv is moved or restored elsewhere | Its scripts stop working, because it stores absolute paths (tested) | It is outside the data folder and is recreated |
+| The system Python is upgraded | Packages disappear, because they sit under `lib/python3.14` | The engine sees the version change and recreates the venv |
+| Installing into the system Python | Refused on Arch (tested) | Never done |
+
+## 9. PDF text and AI
+
+### Text quality
+
+The same extracted text feeds the lookup, keyword search and AI, so it is stored once, page by page.
+I compared four PDF engines on 154 PDFs:
+
+| Engine | Title found | Mean share of the abstract intact | Could not read |
+|---|---|---|---|
+| MuPDF | 140 | 85% | 1 |
+| PDFium | 140 | 84% | 1 |
+| Poppler | 135 | 85% | 1 |
+| Xpdf | 136 | 86% | 5 |
+
+Text quality is about equal, so other needs decide. **bibterm uses MuPDF.** It also gives font sizes,
+positions, page images and annotations, which the lookup and a GUI need, and it builds from source.
+Xpdf, my earlier choice, refuses PDFs marked "no copying", and its text tool offers none of those
+extras. PDFium has a freer license but needs Google's own build tools.
+
+Before indexing, the engine rejoins hyphenated words, removes repeated headers and footers, and
+separates the reference list, so that cited titles do not count as content. It flags files with
+little or garbled text. Scanned pages go through text recognition: MuPDF's source includes Tesseract,
+so this should need no Python, only a data file per language. I have not tested it.
+
+### Search by meaning
+
+Text is cut into passages of about 150 words, each with its item and page number. An embedding model
+turns each passage into a vector. A search combines keyword ranking and vector similarity.
+
+I tested this with 83 sentences from English abstracts, against passages from the papers' later pages,
+using a small embedding model:
+
+| Right paper in first place | Full sentence | Five words |
+|---|---|---|
+| Keywords, all required | 6% | 6% |
+| Keywords, ranked | 75% | 48% |
+| Meaning only | 88% | 41% |
+| Both combined | 82% | 49% |
+
+Combining both is the safest default, because neither one wins for every kind of query. Vectors live
+in the cache folder. Comparing a query with 200,000 passages, roughly 5,000 papers, took 20 ms with a
+plain loop, so no vector database is needed.
+
+### Asking questions
+
+`bibterm ai ask "..."` finds the best passages in the library, a collection or one item, and gives them
+to the LLM. **Every statement in the answer links to an item and page**, and the passages are shown, so
+you can check it. The other features are: summarize an item into a note, suggest tags, and help with
+lookup. Prompts are settings you can edit. Nothing from the AI is saved without your approval.
+
+### Your llm tool
+
+The engine calls any OpenAI-style API. Your `llm` tool already provides one at
+`http://127.0.0.1:8080/v1`, with its key in `~/.config/llama/api-key`. The setting stores that
+location, never the key.
+
+- With the engine on the same server, it calls that address directly and no tunnel is needed.
+- With the engine on a laptop, `llm tunnel` provides the same address. The laptop also needs a copy
+  of the key file.
+- **Your server keeps one model loaded at a time** (`--models-max 1`). Search needs an embedding model
+  and answers need a chat model, so they would keep replacing each other. The embedding address is
+  therefore a separate setting. A small embedding model can run on the CPU as a second server.
+- Embedding a library takes a while: this laptop's CPU managed about 11 passages per second. It runs as
+  a background job that can be interrupted. Without an AI server, everything else still works.
+
+## 10. Backup and restore
+
+`bibterm backup DIR` writes to the machine you run it on, so a laptop can back up the server:
+
+```
+DIR/snapshots/2026-12-24T160000Z/bibterm.db        clean copy of the database at one moment
+DIR/snapshots/2026-12-24T160000Z/manifest.json    checksums, file list, counts, format version
+DIR/files/ab/<sha256>                             file contents, shared by all snapshots
+```
+
+**It covers everything in the data folder:** items, notes, all file versions, libraries, collections,
+types, saved searches, settings, prompts and history. The journal and cache are left out because they
+are rebuilt from the database. The machine-specific items in section 4 are not included.
+
+- **It must be outside the data folder.** The engine follows symbolic links and refuses a target
+  inside the data folder, or one that contains it. It warns if the target is on the same disk.
+- **It is safe while clients are writing.** SQLite produces a consistent copy. In a prototype, a copy
+  taken under six active writers was complete and passed its integrity check.
+- **It does not spread damage.** Records and files are checked while they are copied. A damaged file is
+  reported and never replaces a good copy in the backup.
+- **A partial backup never looks complete.** The snapshot gets its final name last.
+- **Later backups are small**, because only new files are copied. `--keep N` removes old snapshots.
+
+`bibterm restore DIR` accepts only an empty data folder, so it cannot overwrite a library. It checks
+every hash, then rebuilds the journal and index. `bibterm check` runs the same checks on a data folder
+in use.
+
+### Moving from server1 to server2
+
+```
+laptop$   bibterm connect server1 && bibterm backup /mnt/usb/bibterm
+server2$  bibterm-engine init --data /any/other/path
+laptop$   bibterm connect server2 && bibterm restore /mnt/usb/bibterm
+```
+
+The path, user name and distribution can all differ. Put the AI key in place on server2 if you use
+that feature. After switching, stop using server1: edits made on both would not be combined.
+
+Do not copy the data folder with `cp` or `rsync` while the engine is running. If nothing is running, a
+plain copy works.
+
+## 11. Code structure and build
+
+### Dependencies
+
+C++20 and CMake. Every library is downloaded at a fixed version, checked against a fixed SHA-256 and
+built with bibterm. Installed system libraries are ignored, so every machine builds the same thing.
+
+| Library | Used for | License |
+|---|---|---|
+| SQLite 3.55 | Database and text search | Public domain |
+| nlohmann-json 3.12 | JSON | MIT |
+| CLI11 2.7 | Command line | BSD |
+| cpp-httplib 0.72 | Web requests | MIT |
+| Mbed TLS 3.6 | HTTPS and SHA-256 | Apache 2.0 or GPL |
+| MuPDF 1.28 | PDF text, page images, annotations, text recognition | AGPL |
+| doctest 2.5 | Tests only | MIT |
+
+I tested this outside your project. A small program using the first five libraries, all built from
+source, fetched a real record over HTTPS. It came out at 6 MB and needed only the C library. MuPDF
+built in under 3 minutes on this laptop, and its 14 MB tool also needed only the C library. That build
+left text recognition out. It uses system libraries unless told not to, so that is switched off
+explicitly.
+
+MuPDF is licensed under the AGPL, so bibterm uses AGPL-3.0 as well.
+
+**What a machine still needs:**
+
+- To build: a C and C++ compiler, CMake, Make, and internet access the first time. A source bundle
+  with all downloads included covers offline builds.
+- To run: only the C library, plus `ssh` for remote use. HTTPS certificates come from the system when
+  present, and otherwise from a copy included in bibterm.
+
+A program built on a new distribution may not start on an older one, because of the C library. Build
+it on each machine, or on the oldest one. Fixed versions also mean that security updates to these
+libraries need a new bibterm release.
+
+### Classes
+
+```
+src/core/     Database, FileStore, Journal, SearchIndex, Query, BibTeX, small utilities
+src/engine/   Engine, metadata sources, AI client, request handlers, main
+src/pdf/      bibterm-pdf, the helper around MuPDF
+src/rpc/      Channel (frames and messages), shared by both programs
+src/client/   client library: Client, Workspace (working copies), Backup
+src/cli/      the CLI, a thin layer over the client library
+tests/        unit tests and end-to-end tests
+```
+
+| Class | Responsibility |
+|---|---|
+| `Database` | Records, history, checksums and transactions |
+| `FileStore` | Write, read and verify file contents by hash |
+| `Journal`, `SearchIndex` | Follow the change sequence; both can be rebuilt |
+| `Engine` | The operations and rules: types, collections, versions, conflicts |
+| `MetadataSource` | Base class for the DOI, ISBN, title, LLM and helper sources |
+| `Matcher` | Checks a found record against the PDF; the only place that accepts one |
+| `Channel` | Frames over a pair of file descriptors |
+| `Server`, `Client` | Method dispatch on one side, typed calls on the other |
+| `Workspace` | Working copies and the upload queue |
+
+Inheritance is used only where behavior really differs: `MetadataSource`, and a small `Follower` base
+for the journal and search index. Item types are data. Pipes, ssh and sockets are all file
+descriptors, so one `Channel` class covers them.
+
+## 12. CLI
+
+```
+bibterm connect HOST | --local | --socket PATH
+bibterm add FILE|DOI|ARXIV|ISBN|BIB     --type --to COLLECTION --tag
+bibterm search QUERY                    --sort --json
+bibterm show | set | tag | rm ITEM
+bibterm attach | get | open | note ITEM
+bibterm count tag|type|year|field...    QUERY
+bibterm sync | status
+bibterm versions | resolve ITEM FILE    --pick N | --keep-both | --merge PATH
+bibterm lib | coll | type | saved | config   ls, add, edit, rm
+bibterm bib QUERY -o refs.bib
+bibterm ai search | ask "QUESTION"        --in COLLECTION
+bibterm ai summary | tags ITEM
+bibterm undo | history ITEM
+bibterm backup | restore DIR
+bibterm check                           --repair | --repair-from BACKUP
+bibterm prune | reindex | export
+
+bibterm-engine init --data DIR
+bibterm-engine rebuild
+```
+
+`ITEM` is a citation key or the start of an ID. `--json` gives output for scripts.
+
+## 13. Installation
+
+```
+cmake -B build && cmake --build build && cmake --install build --prefix ~/.local
+```
+
+- **One machine:** install both programs and run `bibterm add paper.pdf`. The data folder is created on
+  first use. To choose its location, run `bibterm-engine init --data DIR` first.
+- **Server and laptops:** install the engine on the server, choose its data folder with `init`, and
+  install the CLI on each laptop. Then run `bibterm connect HOST` once per laptop. Each command
+  opens a new ssh connection, so turning on `ControlMaster` in your ssh config makes them faster.
+
+## 14. Milestones
+
+Each one ends in something usable, and its check must pass before the next begins.
+
+| | Milestone | Check |
+|---|---|---|
+| M1 | Build and local core: database, files, journal, types, collections, search, BibTeX, CLI | Builds on a clean system with only a compiler and CMake; many processes write at once; the engine is killed mid-write; damaged records are found and repaired |
+| M2 | Remote use over ssh and the forwarded socket | The same tests through a real ssh connection |
+| M3 | Versions, conflicts, notes, working copies, offline queue | Every row of the walkthrough in section 5 |
+| M4 | PDF reading and metadata lookup | The 247-PDF test or better: no wrong record applied, at least 75% identified; books with ISBNs and scanned files added |
+| M5 | Backup, restore, check, prune | Restore under another path and user, compare every record and hash, and confirm the old path appears nowhere; damage files and repair them |
+| M6 | Search by meaning, questions, summaries, tags | The search test above; a fake API for errors and timeouts, then your real server; answers cite real pages |
+| M7 | Migration from Zotero and Papis | Item, collection, note and file counts match the source |
+| M8 | GUI | Planned separately. Before it starts, a test client uses every method in section 6 |
+
+## 15. Your requirements and where they are covered
+
+| Requirement | Section |
+|---|---|
+| Separate backend and frontend, protocol that can be forwarded over ssh | 3, 6 |
+| Backend has everything any CLI or GUI needs | 6 |
+| Reliable DOI and ISBN detection | 8 |
+| AI search over the text | 9 |
+| Access managed only through ssh | 1, 3 |
+| No server; many devices; simple on one machine | 1, 3, 13 |
+| Libraries, collections, nested subcollections | 4 |
+| Several files and notes per item | 4 |
+| Item types you can add to | 4 |
+| Types, preferences and settings included in backups | 4, 10 |
+| Data folder location you can set; no absolute paths | 4 |
+| Backup outside the data folder; restore on another server and path | 10 |
+| Protection against corruption and loss | 4, 10 |
+| Database for details, files on disk, unknown fields searchable | 4, 7 |
+| Minimal dependencies, all built from source | 11 |
+| Python and venv clashes | 8 |
+| Advanced search | 7 |
+| BibTeX for each item | 4, 8 |
+| Metadata from an imported PDF, after studying Papis and Zotero | 2, 8 |
+| Local LLM, using your existing tool | 9 |
+| Backup and restore | 10 |
+| Choice of data structure, safe names and paths | 4 |
+| Simultaneous clients, conflicts, file versions, merging | 5 |
+| C++ and CMake, small and well structured | 11 |
+
+## 16. Decisions
+
+- **Name:** bibterm.
+- **License:** AGPL-3.0. It fits MuPDF directly and is the license Zotero uses.
+- **Access:** one person per installation, and only through ssh.
+- **Connection:** ssh stdin/stdout by default, with a forwarded socket as the second option.
+- **Platform:** Linux first. macOS and Windows come later.
+
+No design questions are open.

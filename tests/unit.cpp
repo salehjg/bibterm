@@ -1,0 +1,823 @@
+#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
+#define DOCTEST_CONFIG_TREAT_CHAR_STAR_AS_STRING
+#include <doctest.h>
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <fstream>
+#include <set>
+#include <sstream>
+
+#include "core/bibtex.hpp"
+#include "engine/engine.hpp"
+#include "engine/server.hpp"
+
+using namespace bt;
+
+namespace {
+
+// A new data folder on the build disk (not in RAM, so that flushing is real), removed afterwards.
+struct Folder {
+    fs::path path = fs::current_path() / ("test-" + new_id());
+    ~Folder() { fs::remove_all(path); }
+    operator const fs::path&() const { return path; }
+};
+
+std::string code_of(const std::function<void()>& action) {
+    try {
+        action();
+    } catch (const Error& e) {
+        return e.code;
+    }
+    return "no error";
+}
+
+json make(Engine& e, const std::string& title, json more = json::object()) {
+    json item{{"fields", {{"title", title}}}};
+    item.merge_patch(more);
+    return e.create("item", item);
+}
+
+std::string store(Engine& e, const std::string& content) {
+    FileStore::Writer writer(e.files());
+    writer.write(content);
+    return writer.finish();
+}
+
+std::set<std::string> keys(Engine& e, const std::string& query) {
+    std::set<std::string> out;
+    const json found = e.search(query, "title", -1, 0);
+    for (auto& item : found["items"]) out.insert(item["citekey"]);
+    CHECK(found["total"] == out.size());
+    return out;
+}
+
+using Keys = std::set<std::string>;
+
+pid_t in_child(const std::function<void()>& work) {
+    const pid_t child = fork();
+    if (child == 0) {
+        int status = 0;
+        try {
+            work();
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "child: %s\n", e.what());
+            status = 1;
+        }
+        _exit(status);
+    }
+    return child;
+}
+
+void flip_byte(const fs::path& file, size_t at) {
+    std::fstream f(file, std::ios::in | std::ios::out | std::ios::binary);
+    f.seekg(static_cast<long>(at));
+    const char c = static_cast<char>(f.get() ^ 1);
+    f.seekp(static_cast<long>(at));
+    f.put(c);
+}
+
+}  // namespace
+
+// ---------- Small parts ----------
+
+TEST_CASE("sha256 matches the published examples") {
+    CHECK(sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    CHECK(sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+TEST_CASE("IDs are safe names and differ") {
+    Keys ids;
+    for (int i = 0; i < 1000; ++i) ids.insert(new_id());
+    CHECK(ids.size() == 1000);
+    for (auto& id : ids) CHECK(is_slug(id));
+    for (auto bad : {"", "../x", "A", "a/b", "a b", "-a", "a.b"}) CHECK_FALSE(is_slug(bad));
+}
+
+TEST_CASE("BibTeX is read") {
+    const BibFile file = read_bibtex(R"(
+@string{joss = "Journal of " # {Software}}
+@comment{ignored @article{x, title={no}} }
+An address like me@example.org is just text.
+@article(paren, title = "A {"}quoted{"} title", year = 2020)
+@Article{Key1, Author = {M{\"u}ller, J{\"o}rg AND x and Ludwig van Beethoven and {World Health and Food}},
+  title = {Stra{\ss}e, \'Etude, Erd\H{o}s, \v{S}koda, {\'{\i}}, na\"\i ve, 5\% \& {GPU}}, journal = joss,
+  year = 2021, month = apr, url = {http://a.b/c_d%20e}, pages = {1--9},}
+@book{unclosed, title = {oops
+@book{after, title = {Fine}, year = {in press}, month = spring}
+)");
+    REQUIRE(file.entries.size() == 3);
+    CHECK(file.problems.size() == 1);
+    CHECK(file.entries[0]["fields"]["title"] == "A {\"}quoted{\"} title");
+    const json& fields = file.entries[1]["fields"];
+    CHECK(file.entries[1]["type"] == "article");
+    CHECK(fields["author"][0] == "Müller, Jörg AND x");
+    CHECK(fields["author"][1] == "van Beethoven, Ludwig");
+    CHECK(fields["author"][2] == "{World Health and Food}");
+    CHECK(fields["title"] == "Straße, Étude, Erdős, Škoda, í, naïve, 5% & {GPU}");
+    CHECK(fields["journal"] == "Journal of Software");
+    CHECK(fields["date"] == "2021-04");
+    CHECK(fields["url"] == "http://a.b/c_d%20e");
+    CHECK(file.entries[2]["fields"]["date"] == "in press");
+    CHECK(file.entries[2]["fields"]["month"] == "spring");
+}
+
+TEST_CASE("BibTeX survives writing and reading") {
+    const json entry{{"type", "article"},
+                     {"citekey", "k"},
+                     {"fields",
+                      {{"title", "100% of {GPU} & #1 a_b $x_1$"},
+                       {"price", "\\$5"},
+                       {"author", {"Müller, Jörg", "{A and B}"}},
+                       {"date", "2021-12"},
+                       {"url", "http://a.b/c_d%20e#f"},
+                       {"my-field", "ünï"},
+                       {"doi", "10.1/a_b"}}}};
+    const BibFile again = read_bibtex(write_bibtex(entry));
+    REQUIRE(again.entries.size() == 1);
+    CHECK(again.problems.empty());
+    CHECK(again.entries[0] == entry);
+    CHECK(write_bibtex(entry).find("100\\% of {GPU} \\& \\#1 a\\_b $x_1$") != std::string::npos);
+    // A stray brace must not break the rest of the file.
+    json stray = entry;
+    stray["fields"] = {{"title", "a } b"}};
+    CHECK(read_bibtex(write_bibtex(stray) + write_bibtex(entry)).entries.size() == 2);
+}
+
+TEST_CASE("citation keys") {
+    CHECK(make_citekey(
+              {{"author", {"Waskom, Michael"}}, {"date", "2021-04-06"}, {"title", "The seaborn: plots"}}) ==
+          "waskom2021seaborn");
+    CHECK(make_citekey({{"author", {"van der Müßig, X"}}, {"title", "On {GPU}s"}}) == "vandermussiggpus");
+    CHECK(make_citekey({{"title", "王"}}) == "anon");
+    CHECK(make_citekey(json::object()) == "anon");
+    CHECK(make_citekey({{"author", {"Jane Doe"}}, {"title", "A GPU"}}) == "doegpu");
+    for (auto bad : {"", "a b", "a,b", "a{b", "a\nb"}) CHECK_FALSE(is_citekey(bad));
+}
+
+// ---------- Rules ----------
+
+TEST_CASE("edits never overwrite what the client has not seen") {
+    Folder folder;
+    Engine laptop(folder), desktop(folder);
+    const std::string id = make(laptop, "Old")["id"];
+    laptop.edit("item", id,
+                json::array({{{"path", "/fields/title"}, {"old", "Old"}, {"new", "From laptop"}}}));
+
+    // Another field: both edits survive.
+    desktop.edit("item", id, json::array({{{"path", "/fields/note"}, {"new", "x"}}}));
+    CHECK(desktop.get("item", id)["fields"] == json{{"title", "From laptop"}, {"note", "x"}});
+
+    // The same field, based on the old value: refused, with both values.
+    try {
+        desktop.edit("item", id,
+                     json::array({{{"path", "/fields/title"}, {"old", "Old"}, {"new", "From desktop"}},
+                                  {{"path", "/fields/note"}, {"old", "x"}, {"new", "y"}}}));
+        FAIL("expected a conflict");
+    } catch (const Error& e) {
+        CHECK(e.code == "conflict");
+        CHECK(e.data[0]["current"] == "From laptop");
+        CHECK(e.data[0]["yours"] == "From desktop");
+    }
+    CHECK(laptop.get("item", id)["fields"]["note"] == "x");  // nothing of a refused edit is applied
+
+    laptop.edit("item", id, json::array({{{"path", "/tags"}, {"add", "a"}}}));
+    desktop.edit("item", id,
+                 json::array({{{"path", "/tags"}, {"add", "b"}}, {{"path", "/tags"}, {"add", "a"}}}));
+    CHECK(laptop.get("item", id)["tags"] == json{"a", "b"});
+
+    CHECK(code_of([&] {
+              laptop.edit("item", id, json::array({{{"path", "/fields/title"}, {"add", "x"}}}));
+          }) == "invalid");  // would replace the title by a list
+    const json before = laptop.get("item", id);
+    CHECK(laptop.edit("item", id, json::array({{{"path", "/fields/none"}, {"remove", "a"}}})) == before);
+    CHECK(laptop.edit("item", id, json::array({{{"path", "/tags"}, {"add", "a"}}})) ==
+          before);  // no change, no new revision
+}
+
+TEST_CASE("records are validated") {
+    Folder folder;
+    Engine e(folder);
+    CHECK(code_of([&] { make(e, "x", {{"type", "nonsense"}}); }) == "not_found");
+    CHECK(code_of([&] { make(e, "x", {{"library", "nonsense"}}); }) == "not_found");
+    CHECK(code_of([&] { make(e, "x", {{"collections", {"nonsense"}}}); }) == "not_found");
+    CHECK(code_of([&] { make(e, "x", {{"fields", {{"Bad Name", 1}}}}); }) == "invalid");
+    CHECK(code_of([&] { make(e, "x", {{"fields", {{"a", {{"b", 1}}}}}}); }) == "invalid");
+    CHECK(code_of([&] { make(e, "x", {{"unknown", 1}}); }) == "invalid");
+    CHECK(code_of([&] { e.create("type", {{"id", "../evil"}, {"name", "x"}}); }) == "invalid");
+    CHECK(code_of([&] { e.create("nonsense", json::object()); }) == "invalid");
+    CHECK(code_of([&] {
+              e.edit("setting", "main", json::array({{{"path", "/ai"}, {"new", {{"key", "/home/me/key"}}}}}));
+          }) == "invalid");
+    e.edit("setting", "main", json::array({{{"path", "/ai"}, {"new", {{"key", "~/key"}}}}}));
+    const std::string id = make(e, "x", {{"citekey", "mine"}})["id"];
+    CHECK(code_of([&] { make(e, "y", {{"citekey", "mine"}}); }) == "conflict");
+    CHECK(code_of([&] { e.edit("item", id, json::array({{{"path", "/id"}, {"old", id}, {"new", "z"}}})); }) ==
+          "invalid");
+    CHECK(code_of([&] { e.edit("item", id, json::array({{{"path", "/files"}, {"new", 1}}})); }) == "invalid");
+    CHECK(e.get("item", "mine")["id"] == id);
+    CHECK(e.get("item", id.substr(0, 8))["id"] == id);
+    CHECK(make(e, "Same title")["citekey"] == "anonsame");
+    CHECK(make(e, "Same title")["citekey"] == "anonsamea");
+}
+
+TEST_CASE("collections, libraries and types") {
+    Folder folder;
+    Engine e(folder);
+    const std::string gpu = e.collection("main", "HPC/GPU", true)["id"];
+    CHECK(e.collection("main", "HPC/GPU", true)["id"] == gpu);
+    const std::string hpc = e.collection("main", "HPC", false)["id"];
+    CHECK(code_of([&] { e.collection("main", "Nope", false); }) == "not_found");
+    CHECK(code_of([&] { e.edit("collection", hpc, json::array({{{"path", "/parent"}, {"new", gpu}}})); }) ==
+          "invalid");
+    make(e, "Item", {{"citekey", "k"}, {"collections", {gpu}}});
+    CHECK(keys(e, "in:HPC") == Keys{"k"});
+    CHECK(code_of([&] { e.remove("collection", hpc); }) == "conflict");
+    e.remove("collection", gpu);
+    CHECK(e.get("item", "k")["collections"].empty());
+    CHECK(code_of([&] { e.remove("library", "main"); }) == "conflict");
+
+    e.create("type",
+             {{"id", "poster"}, {"name", "Poster"}, {"extends", "workshop-paper"}, {"fields", {"board"}}});
+    const json type = e.type("poster");
+    CHECK(type["bibtex"] == "inproceedings");
+    const std::string fields = type["fields"].dump();
+    for (auto name : {"title", "booktitle", "workshop", "board"}) CHECK(fields.find(name) != fields.npos);
+    CHECK(code_of([&] { e.remove("type", "workshop-paper"); }) == "conflict");
+    CHECK(code_of([&] {
+              e.edit("type", "other", json::array({{{"path", "/extends"}, {"new", "poster"}}}));
+          }) == "invalid");
+}
+
+TEST_CASE("undo and history") {
+    Folder folder;
+    Engine e(folder);
+    const std::string id = make(e, "One")["id"];
+    e.edit("item", id, json::array({{{"path", "/fields/title"}, {"old", "One"}, {"new", "Two"}}}));
+    CHECK(e.undo("item", id)["fields"]["title"] == "One");
+    CHECK(e.undo("item", id)["fields"]["title"] == "Two");
+    e.remove("item", id);
+    CHECK(code_of([&] { e.get("item", id); }) == "not_found");
+    CHECK(e.undo("item", id)["fields"]["title"] == "Two");
+    CHECK(e.history("item", id).size() == 6);
+}
+
+TEST_CASE("search") {
+    Folder folder;
+    Engine e(folder);
+    const std::string note = store(e, "remember the zebra");
+    make(e, "Sparse matrix multiplication",
+         {{"citekey", "sparse"},
+          {"tags", {"HPC", "read"}},
+          {"fields",
+           {{"author", {"Davis, Timothy"}},
+            {"date", "2019-05"},
+            {"doi", "10.1145/3079856"},
+            {"gpu-model", "H100_x"}}}});
+    make(e, "Dense matrices",
+         {{"citekey", "dense"},
+          {"type", "book"},
+          {"fields", {{"author", {"Müller, Jörg"}}, {"date", "2022"}}}});
+    make(e, "Thesis on graphs", {{"citekey", "graphs"}, {"type", "thesis"}});
+    e.add_file("graphs", {{"hash", note}, {"name", "note.md"}, {"role", "note"}});
+    make(e, "Gone", {{"citekey", "gone"}, {"trashed", true}});
+    e.create("search", {{"id", "mine"}, {"query", "matrix OR graphs"}});
+
+    const std::pair<std::string, Keys> cases[] = {
+        {"", {"sparse", "dense", "graphs"}},
+        {"matri", {"sparse", "dense"}},
+        {"sparse matrix", {"sparse"}},
+        {"\"matrix multiplication\"", {"sparse"}},
+        {"\"multiplication matrix\"", {}},
+        {"muller", {"dense"}},
+        {"author:Müller", {"dense"}},
+        {"title:davis", {}},
+        {"zebra", {"graphs"}},
+        {"note:zebra has:note", {"graphs"}},
+        {"tag:hpc", {"sparse"}},
+        {"-tag:hpc", {"dense", "graphs"}},
+        {"year:2019", {"sparse"}},
+        {"year:2020..", {"dense"}},
+        {"year:..2019", {"sparse"}},
+        {"year:2019..2022", {"sparse", "dense"}},
+        {"-year:2019", {"dense", "graphs"}},
+        {"type:thesis OR type:book", {"dense", "graphs"}},
+        {"(type:thesis OR type:book) -graphs", {"dense"}},
+        {"gpu-model:h100", {"sparse"}},
+        {"gpu-model:h100x", {}},  // _ is not a wildcard
+        {"-gpu-model:h100", {"dense", "graphs"}},
+        {"has:gpu-model", {"sparse"}},
+        {"10.1145/3079856", {"sparse"}},
+        {"doi:10.1145", {"sparse"}},
+        {"is:trashed", {"gone"}},
+        {"@mine", {"sparse", "graphs"}},
+        {"@mine -tag:read", {"graphs"}},
+        {"key:dense", {"dense"}},
+        {"lib:Main", {"sparse", "dense", "graphs"}},
+        {"has:file", {"graphs"}},
+        {"sparse & matrix", {"sparse"}},
+        {"zz' OR 1=1", {}},
+        {"tag:\"' OR 1=1 --\"", {}},
+        {"NEAR(", {"error"}},
+        {"a OR", {"error"}},
+        {"\"open", {"error"}},
+        {"a )", {"error"}},
+        {"is:nonsense", {"error"}},
+        {"in:Nowhere", {"error"}},
+    };
+    for (auto& [query, expected] : cases) {
+        CAPTURE(query);
+        if (expected == Keys{"error"})
+            CHECK_THROWS_AS(e.search(query, "title", 10, 0), Error);
+        else
+            CHECK(keys(e, query) == expected);
+    }
+    CHECK(e.search("", "-date", 1, 0)["items"][0]["citekey"] == "dense");
+    CHECK(e.search("", "title", 1, 1)["items"][0]["citekey"] == "sparse");
+    CHECK(e.count("", "type").size() == 3);
+    CHECK(e.count("tag:hpc", "tag") ==
+          json{{{"value", "HPC"}, {"count", 1}}, {{"value", "read"}, {"count", 1}}});
+    CHECK(code_of([&] { e.search("", "json; DROP TABLE item", 1, 0); }) == "invalid");
+    e.create("search", {{"id", "loop"}, {"query", "matrix"}});
+    CHECK(code_of([&] {
+              e.edit("search", "loop",
+                     json::array({{{"path", "/query"}, {"old", "matrix"}, {"new", "@loop"}}}));
+              e.search("@loop", "title", 1, 0);
+          }) == "invalid");
+}
+
+TEST_CASE("BibTeX import and export through the engine") {
+    Folder folder;
+    Engine e(folder);
+    const std::string input =
+        "@article{a, title={One}, journal={J}}\n@mastersthesis{a, title={Two}}\n@odd{b, title={Three}}\n"
+        "@misc{c, title={Four}, eprint={1706.03762}}\n@article{bad name, title={Five}}";
+    const json result = e.import_bibtex(input, {{"tags", {"t"}}});
+    CHECK(result["added"] == json{"a", "aa", "b", "c"});
+    CHECK(result["problems"].size() == 2);  // the second "a" was renamed, the last entry is not valid
+    CHECK(e.get("item", "aa")["type"] == "thesis");
+    CHECK(e.get("item", "c")["type"] == "preprint");
+    CHECK(e.export_bibtex("key:b").starts_with("@odd{b,"));
+    CHECK(e.export_bibtex("key:aa").starts_with("@mastersthesis{aa,"));
+    CHECK(e.export_bibtex("key:a").find("entrytype") == std::string::npos);
+    e.import_bibtex("@inproceedings{w, title={Six}}", {{"type", "workshop-paper"}});
+    CHECK(e.get("item", "w")["type"] == "workshop-paper");
+    CHECK(read_bibtex(e.export_bibtex("")).entries.size() == 5);
+}
+
+// ---------- Files and portability ----------
+
+TEST_CASE("files are stored once and an unfinished upload leaves nothing") {
+    Folder folder;
+    Engine e(folder);
+    const std::string hash = store(e, "content");
+    CHECK(hash == sha256("content"));
+    CHECK(store(e, "content") == hash);
+    CHECK(e.files().intact(hash));
+    {
+        FileStore::Writer(e.files()).write("half");
+    }
+    CHECK(fs::is_empty(folder.path / "files" / "tmp"));
+    CHECK(code_of([&] { e.files().path("../../etc/passwd"); }) == "invalid");
+    CHECK(code_of([&] {
+              make(e, "x");
+              e.add_file("anonx", {{"hash", sha256("other")}, {"name", "n"}});
+          }) == "not_found");
+}
+
+TEST_CASE("the data folder works after moving and does not know where it was") {
+    Folder first, second;
+    std::string hash;
+    {
+        Engine e(first);
+        hash = store(e, "pdf");
+        make(e, "Moved", {{"citekey", "m"}});
+        e.add_file("m", {{"hash", hash}, {"name", "a/b: c?.pdf"}});
+    }
+    fs::rename(first.path, second.path);
+    Engine e(second);
+    CHECK(keys(e, "moved") == Keys{"m"});
+    CHECK(read_file(e.files().path(e.get("item", "m")["files"][0]["versions"][0]["hash"])) == "pdf");
+    CHECK(e.check(false)["problems"].empty());
+    for (auto& entry : fs::recursive_directory_iterator(second.path))
+        if (entry.is_regular_file())
+            CHECK(read_file(entry.path()).find(first.path.filename().string()) == std::string::npos);
+}
+
+// ---------- Many clients, crashes and damage ----------
+
+TEST_CASE("many clients write at the same time") {
+    Folder folder;
+    std::string shared;
+    {
+        Engine e(folder);
+        shared = make(e, "Shared")["id"];
+    }
+    std::vector<pid_t> children;
+    for (int c = 0; c < 8; ++c)
+        children.push_back(in_child([&] {
+            Engine e(folder);
+            for (int i = 0; i < 25; ++i) {
+                const std::string name = std::to_string(c) + "-" + std::to_string(i);
+                make(e, "Same title for all");  // all of them want the same citation key
+                e.edit("item", shared, json::array({{{"path", "/tags"}, {"add", name}}}));
+            }
+        }));
+    for (pid_t child : children) {
+        int status = 0;
+        waitpid(child, &status, 0);
+        CHECK(status == 0);
+    }
+    Engine e(folder);
+    CHECK(e.search("", "title", 0, 0)["total"] == 201);
+    CHECK(e.get("item", shared)["tags"].size() == 200);
+    CHECK(e.check(false)["problems"].empty());
+}
+
+TEST_CASE("many clients may be the first") {
+    for (int round = 0; round < 10; ++round) {
+        Folder folder;
+        std::vector<pid_t> children;
+        for (int c = 0; c < 8; ++c)
+            children.push_back(in_child([&] {
+                Engine e(folder);
+                make(e, "First");
+            }));
+        for (pid_t child : children) {
+            int status = 0;
+            waitpid(child, &status, 0);
+            CHECK(status == 0);
+        }
+        Engine e(folder);
+        CHECK(e.list("item").size() == 8);
+        CHECK(e.list("library").size() == 1);
+        CHECK(e.check(false)["problems"].empty());
+    }
+}
+
+TEST_CASE("a full disk refuses the write and damages nothing") {
+    Folder folder;
+    {
+        Engine e(folder);
+    }
+    int pipes[2];
+    REQUIRE(pipe(pipes) == 0);
+    const pid_t child = in_child([&] {
+        Engine e(folder);
+        signal(SIGXFSZ, SIG_IGN);
+        const rlimit limit{1 << 20, 1 << 20};  // no file can grow beyond this, much like on a full disk
+        setrlimit(RLIMIT_FSIZE, &limit);
+        CHECK_THROWS_AS(store(e, std::string(2 << 20, 'x')), Error);
+        freopen("/dev/null", "w", stderr);  // warnings about the journal and the index are expected
+        for (;;) {
+            try {
+                make(e, "Item " + std::string(5000, 'y'));
+            } catch (const Error&) {
+                return;
+            }
+            write_all(pipes[1], "+");
+        }
+    });
+    close(pipes[1]);
+    size_t confirmed = 0;
+    for (char c; read(pipes[0], &c, 1) == 1;) ++confirmed;
+    close(pipes[0]);
+    int status = 1;
+    waitpid(child, &status, 0);
+    CHECK(status == 0);
+    Engine e(folder);  // there is room again
+    MESSAGE("items saved before the disk was full: ", confirmed);
+    CHECK(confirmed > 10);
+    CHECK(e.list("item").size() == confirmed);
+    CHECK(e.search("", "title", 0, 0)["total"] == confirmed);
+    CHECK(fs::is_empty(folder.path / "files" / "tmp"));
+    CHECK(e.check(false)["problems"].empty());
+}
+
+TEST_CASE("killed writers lose nothing that was confirmed") {
+    Folder folder;
+    {
+        Engine e(folder);
+    }
+    size_t confirmed = 0;
+    for (int round = 0; round < 12; ++round) {
+        std::vector<pid_t> children;
+        int pipes[2];
+        REQUIRE(pipe(pipes) == 0);
+        for (int c = 0; c < 5; ++c)
+            children.push_back(in_child([&] {
+                Engine e(folder);
+                for (;;) {
+                    const std::string key = new_id();
+                    make(e, "Item", {{"citekey", key}});
+                    e.add_file(key, {{"hash", store(e, key)}, {"name", "f"}});
+                    if (write(pipes[1], key.data(), 16) != 16) _exit(1);
+                }
+            }));
+        usleep(static_cast<useconds_t>(60000 + round * 17000));
+        for (pid_t child : children) kill(child, SIGKILL);
+        for (pid_t child : children) waitpid(child, nullptr, 0);
+        close(pipes[1]);
+        Engine e(folder);  // opens without help after every crash
+        for (char key[17] = ""; read(pipes[0], key, 16) == 16; ++confirmed)
+            CHECK(e.get("item", key)["files"].size() == 1);
+        close(pipes[0]);
+        const json result = e.check(false);
+        CHECK_MESSAGE(result["problems"].empty(), result.dump());
+        CHECK(e.search("", "title", 0, 0)["total"] == e.list("item").size());
+    }
+    MESSAGE("confirmed writes checked: ", confirmed);
+    CHECK(confirmed > 50);
+}
+
+TEST_CASE("damage is found and repaired") {
+    Folder folder;
+    const std::string marker = "Unmistakable";
+    std::string hash;
+    {
+        Engine e(folder);
+        for (int i = 0; i < 20; ++i) make(e, marker + " title " + std::to_string(i));
+        hash = store(e, "file content");
+        e.add_file("anonunmistakable", {{"hash", hash}, {"name", "paper.pdf"}});
+    }
+    {
+        Database(folder.path / "bibterm.db").sql.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+    const fs::path db = folder.path / "bibterm.db", journal = folder.path / "journal" / "000000000001.jsonl";
+    const std::string good_db = read_file(db), good_journal = read_file(journal);
+    auto places = [&](const std::string& data) {
+        std::vector<size_t> out;
+        for (size_t at = data.find(marker); at != data.npos; at = data.find(marker, at + 1))
+            out.push_back(at);
+        return out;
+    };
+    auto repair = [&](Engine& e) {
+        const json result = e.check(true);
+        CHECK_FALSE(result["problems"].empty());
+        for (auto& problem : result["problems"]) CHECK(problem["repaired"] == true);
+    };
+    auto titles_ok = [&](Engine& e) {
+        for (auto& item : e.list("item"))
+            CHECK(item["fields"]["title"].get<std::string>().starts_with(marker));
+        CHECK(e.list("item").size() == 20);
+    };
+
+    SUBCASE("one flipped bit anywhere in the database is found, or it changes nothing") {
+        auto content = [&] {
+            Database d(db);
+            std::string out;
+            auto row = d.sql.query(
+                "SELECT json || sum FROM record UNION ALL SELECT seq || time || device || kind || id || json "
+                "|| sum FROM change");
+            while (row.step()) out += row.str(0) + "\n";
+            return out;
+        };
+        const std::string original = content();
+        std::vector<size_t> all = places(good_db);
+        for (size_t i = 0; i < 60; ++i) all.push_back(good_db.size() / 60 * i + i * 37 % 1000);  // anywhere
+        size_t found = 0, structural = 0;
+        for (size_t at : all) {
+            std::ofstream(db, std::ios::binary) << good_db;
+            flip_byte(db, at);
+            CAPTURE(at);
+            try {
+                Engine e(folder);
+                const json problems = e.check(false)["problems"];
+                if (problems.empty()) {
+                    CHECK(content() == original);  // unused space, such as an old copy
+                    continue;
+                }
+                ++found;
+                if (problems[0]["problem"].get<std::string>().starts_with("database structure"))
+                    throw Error("damaged", "");
+                repair(e);
+                CHECK(e.check(false)["problems"].empty());
+                titles_ok(e);
+            } catch (const Error& error) {
+                CHECK_MESSAGE(error.code == "damaged", error.what());  // too damaged to repair in place
+                ++structural;
+                Engine::rebuild(folder);
+                Engine e(folder);
+                CHECK(e.check(false)["problems"].empty());
+                titles_ok(e);
+            }
+        }
+        MESSAGE(all.size(), " flips, found: ", found, ", needed a rebuild: ", structural);
+        CHECK(structural < 20);
+        CHECK(found >= 40);  // at least every title in the records and in the history
+    }
+    SUBCASE("a damaged record is never handed out") {
+        for (size_t at : places(good_db)) flip_byte(db, at + 3);
+        Engine e(folder);
+        CHECK(code_of([&] { e.get("item", "anonunmistakablea"); }) != "no error");
+        repair(e);
+        titles_ok(e);
+    }
+    SUBCASE("a damaged journal line") {
+        flip_byte(journal, places(good_journal)[4]);
+        Engine e(folder);
+        CHECK(e.check(true)["problems"].size() == 1);
+        CHECK(e.check(false)["problems"].empty());
+    }
+    SUBCASE("damage at the end of the journal does not lock anybody out") {
+        flip_byte(journal, good_journal.size() - 100);
+        Engine e(folder);
+        const std::string id = make(e, "After")["id"];
+        e.remove("item", id);
+        CHECK(e.check(true)["problems"].size() == 1);
+        CHECK(e.check(false)["problems"].empty());
+        titles_ok(e);
+    }
+    SUBCASE("a change that is damaged in both copies") {
+        const auto lines = places(good_journal);
+        flip_byte(journal, lines[4] + 3);
+        const std::string fifth = json::parse(good_journal.substr(
+            good_journal.rfind('\n', lines[4]) + 1,
+            good_journal.find('\n', lines[4]) - good_journal.rfind('\n', lines[4]) - 1))["seq"]
+                                      .dump();
+        {
+            Database(db).sql.exec("UPDATE change SET device = 'x' WHERE seq = " + fifth);
+        }
+        Engine e(folder);
+        make(e, "Still works");
+        e.remove("item", "anonstill");
+        const json result = e.check(true);
+        size_t lost = 0;
+        for (auto& problem : result["problems"]) lost += problem["repaired"] == false;
+        CHECK_MESSAGE(lost == 1, result.dump());
+        CHECK(e.check(false)["problems"].empty());
+        titles_ok(e);  // the record itself was intact and stays
+        CHECK(fs::exists(journal));
+    }
+    SUBCASE("a record that is damaged everywhere does not block the rest") {
+        std::string id;
+        {
+            Engine e(folder);
+            id = make(e, "Doomed")["id"];
+        }
+        {
+            Database(db).sql.exec("UPDATE record SET sum = 'x' WHERE id = '" + id +
+                                  "'; UPDATE change SET sum = 'x' WHERE id = '" + id + "'");
+        }
+        fs::remove_all(folder.path / "journal");
+        Engine e(folder);
+        CHECK(code_of([&] { e.list("item"); }) == "damaged");
+        CHECK(e.search("", "title", 0, 0)["total"] == 21);  // the index still has it
+        e.check(true);
+        CHECK(e.check(false)["problems"].empty());
+        titles_ok(e);
+        CHECK(e.search("", "title", 0, 0)["total"] == 20);
+    }
+    SUBCASE("a rebuild with a damaged line never drops an item because of its citation key") {
+        std::string first;
+        {
+            Engine e(folder);
+            first = make(e, marker + " one", {{"citekey", "taken"}})["id"];
+            e.edit("item", first, json::array({{{"path", "/citekey"}, {"old", "taken"}, {"new", "moved"}}}));
+            make(e, marker + " two", {{"citekey", "taken"}});
+        }
+        fs::remove(db);
+        flip_byte(journal, read_file(journal).rfind("moved"));
+        CHECK(Engine::rebuild(folder)["damaged_lines"].size() == 1);
+        Engine e(folder);
+        CHECK(e.list("item").size() == 22);
+        CHECK(e.get("item", first)["fields"]["title"] == marker + " one");
+        CHECK(e.search("title:two", "title", 1, 0)["items"][0]["citekey"].get<std::string>().starts_with(
+            "taken-"));
+        e.check(true);
+        CHECK(e.check(false)["problems"].empty());
+    }
+    SUBCASE("a rebuild keeps what only the database has") {
+        const std::string before = read_file(journal);
+        {
+            Engine e(folder);
+            make(e, marker + " late");
+        }
+        std::ofstream(journal, std::ios::binary) << before;
+        Engine::rebuild(folder);
+        Engine e(folder);
+        CHECK(e.list("item").size() == 21);
+    }
+    SUBCASE("a journal cut off in the middle of a line") {
+        fs::resize_file(journal, good_journal.size() - 40);
+        Engine e(folder);
+        CHECK(read_file(journal) == good_journal);
+    }
+    SUBCASE("a lost journal") {
+        fs::remove_all(folder.path / "journal");
+        Engine e(folder);
+        CHECK(read_file(journal) == good_journal);
+    }
+    SUBCASE("a lost database is not replaced by an empty one") {
+        fs::remove(db);
+        CHECK(code_of([&] { Engine e(folder); }) == "damaged");
+        CHECK(Engine::rebuild(folder)["damaged_lines"].empty());
+        Engine e(folder);
+        titles_ok(e);
+        CHECK(e.check(false)["problems"].empty());
+        CHECK(code_of([&] { Engine::rebuild(folder); }) == "conflict");  // refused while someone uses it
+    }
+    SUBCASE("a destroyed database") {
+        std::string garbage = good_db;
+        for (size_t i = 0; i < garbage.size(); i += 7) garbage[i] = 'x';
+        std::ofstream(db, std::ios::binary) << garbage;
+        CHECK(code_of([&] { Engine e(folder); }) == "damaged");
+        Engine::rebuild(folder);
+        Engine e(folder);
+        titles_ok(e);
+        CHECK(e.check(false)["problems"].empty());
+    }
+    SUBCASE("an old copy of the database is noticed") {
+        {
+            Engine e(folder);
+            make(e, marker + " late");
+        }
+        {
+            Database(db).sql.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        std::ofstream(db, std::ios::binary) << good_db;
+        CHECK(code_of([&] { Engine e(folder); }) == "damaged");
+        Engine::rebuild(folder);
+        Engine e(folder);
+        CHECK(e.list("item").size() == 21);
+    }
+    SUBCASE("a damaged or missing file is reported") {
+        const fs::path file = folder.path / "files" / hash.substr(0, 2) / hash;
+        flip_byte(file, 2);
+        Engine e(folder);
+        CHECK(e.check(true)["problems"][0]["problem"] == "file damaged: anonunmistakable: paper.pdf");
+        fs::remove(file);
+        CHECK(e.check(true)["problems"][0]["repaired"] == false);
+    }
+    SUBCASE("a damaged or missing search index is rebuilt by itself") {
+        std::ofstream(folder.path / "cache" / "search.db", std::ios::binary) << std::string(9000, 'x');
+        {
+            Engine e(folder);
+            CHECK(e.search(marker, "title", 0, 0)["total"] == 20);
+        }
+        fs::remove_all(folder.path / "cache");
+        Engine e(folder);
+        CHECK(e.search(marker, "title", 0, 0)["total"] == 20);
+        // Damaged while it is in use.
+        const fs::path index = folder.path / "cache" / "search.db";
+        {
+            Sqlite(index).exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        }
+        for (size_t at = 4096; at < fs::file_size(index); at += 50) flip_byte(index, at);
+        Engine other(folder);
+        CHECK(other.search(marker, "title", 0, 0)["total"] == 20);
+        CHECK(e.search(marker, "title", 0, 0)["total"] == 20);
+    }
+}
+
+// ---------- Protocol ----------
+
+TEST_CASE("the protocol copes with noise, unknown methods and unread files") {
+    Folder folder;
+    int to[2], from[2];
+    REQUIRE(pipe(to) == 0);
+    REQUIRE(pipe(from) == 0);
+    const pid_t child = in_child([&] {
+        close(to[1]);
+        close(from[0]);
+        Engine e(folder);
+        write_all(from[1], "Welcome to the server!\n");  // what a remote shell might print
+        Channel channel(to[0], from[1]);
+        serve(e, channel);
+    });
+    close(to[0]);
+    close(from[1]);
+    Channel channel(from[0], to[1]);
+    channel.await_greeting();
+    auto ask = [&](const std::string& method, const json& params) {
+        channel.send({{"id", 1}, {"method", method}, {"params", params}});
+        return *channel.receive();
+    };
+    CHECK(ask("hello", {{"device", "test"}})["result"]["protocol"] == 1);
+    CHECK(ask("nonsense", json::object())["error"]["data"]["code"] == "invalid");
+    CHECK(ask("record.get", json::object())["error"]["data"]["code"] == "invalid");
+    CHECK(ask("record.get", {{"kind", 5}, {"id", "x"}})["error"]["data"]["code"] == "invalid");
+
+    const std::string big(3000000, 'b');  // several frames
+    std::istringstream unread(big), body(big);
+    channel.send({{"id", 2}, {"method", "nonsense"}}, unread, big.size());
+    CHECK(channel.receive()->contains("error"));
+    channel.send({{"id", 3}, {"method", "blob.put"}}, body, big.size());
+    const std::string hash = (*channel.receive())["result"]["hash"];
+    CHECK(hash == sha256(big));
+    CHECK(ask("blob.get", {{"hash", hash}}).contains("result"));
+    std::string back;
+    channel.read_body([&](std::string_view piece) { back += piece; });
+    CHECK(back == big);
+    CHECK(ask("blob.get", {{"hash", hash}}).contains("result"));  // not reading the body is fine too
+    const json made =
+        ask("record.create", {{"kind", "item"}, {"record", {{"fields", {{"title", "bad \xff byte"}}}}}});
+    CHECK(made.contains("result"));
+    close(to[1]);
+    int status = 1;
+    waitpid(child, &status, 0);
+    CHECK(status == 0);
+    close(from[0]);
+}

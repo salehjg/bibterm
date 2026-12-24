@@ -1,0 +1,46 @@
+cmake_minimum_required(VERSION 3.24)
+project(bibterm VERSION 0.1.0 LANGUAGES C CXX)
+
+option(BIBTERM_TESTS "Build the tests" ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+include(GNUInstallDirs)
+include(cmake/dependencies.cmake)
+
+add_library(bibterm_options INTERFACE)
+target_compile_options(bibterm_options INTERFACE -Wall -Wextra)
+target_compile_definitions(bibterm_options INTERFACE BIBTERM_VERSION="${PROJECT_VERSION}")
+target_include_directories(bibterm_options INTERFACE src)
+# The programs should need nothing but the C library at run time.
+target_link_options(bibterm_options INTERFACE -static-libstdc++ -static-libgcc)
+
+add_library(bibterm_base STATIC src/core/util.cpp src/rpc/channel.cpp)
+target_link_libraries(bibterm_base PUBLIC bibterm_options json PRIVATE mbedcrypto)
+
+add_library(bibterm_engine_lib STATIC
+    src/core/sqlite.cpp src/core/database.cpp src/core/file_store.cpp src/core/journal.cpp
+    src/core/search_index.cpp src/core/query.cpp src/core/bibtex.cpp
+    src/engine/defaults.cpp src/engine/engine.cpp src/engine/check.cpp src/engine/server.cpp)
+target_link_libraries(bibterm_engine_lib PUBLIC bibterm_base sqlite)
+target_precompile_headers(bibterm_engine_lib PRIVATE <nlohmann/json.hpp>)  # only to compile faster
+
+add_library(bibterm_client STATIC src/client/client.cpp)
+target_link_libraries(bibterm_client PUBLIC bibterm_base)
+
+add_executable(bibterm-engine src/engine/main.cpp)
+target_link_libraries(bibterm-engine PRIVATE bibterm_engine_lib cli11)
+
+add_executable(bibterm src/cli/main.cpp)
+target_link_libraries(bibterm PRIVATE bibterm_client cli11)
+
+install(TARGETS bibterm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client)
+install(TARGETS bibterm-engine RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT engine)
+
+if(BIBTERM_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

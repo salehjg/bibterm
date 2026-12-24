@@ -1,0 +1,139 @@
+#!/bin/sh
+# Uses the real programs the way a person would. Argument: the folder with both programs.
+set -eu
+PATH=$1:$PATH
+work=$(mktemp -d "$PWD/cli-test-XXXXXX")
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+export HOME="$work/home" LC_ALL=C.UTF-8
+unset XDG_CONFIG_HOME XDG_DATA_HOME BIBTERM_DATA
+mkdir home
+
+step() { echo "- $1"; current=$1; }
+fail() { echo "FAILED: $current: $1"; exit 1; }
+has() { printf '%s\n' "$1" | grep -qF -- "$2" || fail "expected '$2' in: $1"; }
+hasnt() { if printf '%s\n' "$1" | grep -qF -- "$2"; then fail "did not expect '$2' in: $1"; fi; }
+refused() { if out=$("$@" 2>&1); then fail "should have been refused: $*"; fi; }
+
+step "help and version need no data folder"
+has "$(bibterm --help)" "bibliography"
+bibterm --version > /dev/null
+[ ! -e home/.local ] || fail "something was created"
+
+step "choose a data folder"
+bibterm-engine init --data "$work/my data" > /dev/null
+[ -f "my data/bibterm.db" ] || fail "no database"
+has "$(bibterm check)" "all good"
+
+step "import BibTeX"
+cat > refs.bib <<'BIB'
+@article{waskom2021, author = {Michael Waskom}, title = "seaborn: statistical data visualization", year = 2021, month = apr}
+@inproceedings{muller99, author={M{\"u}ller, J{\"o}rg}, title={A {GPU} Study \& more}, year={1999}}
+@article{broken, title = {never closed
+BIB
+out=$(bibterm add refs.bib --to HPC/GPU --tag imported)
+has "$out" "added 2 items"
+has "$out" "line 3"
+
+step "add a file with an awkward name"
+printf 'some content' > "draft: v1? \"a&b\" ü.pdf"
+out=$(bibterm add "draft: v1? \"a&b\" ü.pdf" title="My draft" author="Jane Doe and Lee, Kim" date=2024-05 gpu-model=H100 --to HPC)
+has "$out" "doe2024my"
+bibterm attach doe2024my refs.bib > /dev/null
+has "$(bibterm show doe2024my)" "refs.bib"
+
+step "get it back unchanged"
+mkdir out
+bibterm get doe2024my -o out > /dev/null
+cmp "draft: v1? \"a&b\" ü.pdf" "out/draft: v1? \"a&b\" ü.pdf" || fail "content differs"
+refused bibterm get doe2024my -o out
+has "$out" "already exists"
+
+step "search"
+has "$(bibterm search muller)" "muller99"
+has "$(bibterm search gpu-model:h100)" "doe2024my"
+out=$(bibterm search in:HPC -in:HPC/GPU)
+has "$out" "doe2024my"
+hasnt "$out" "muller99"
+hasnt "$(bibterm ls -tag:imported)" "waskom2021"
+has "$(bibterm ls 'seaborn OR draft')" "waskom2021"
+has "$(bibterm --json search muller)" '"total": 1'
+has "$(bibterm search muller --json)" '"total": 1'
+bibterm search show count type > /dev/null || fail "words that are also commands"
+has "$(bibterm count tag)" "imported"
+refused bibterm search is:nonsense
+
+step "edit"
+bibterm set muller99 volume=7 title="A new title" > /dev/null
+has "$(bibterm show muller99)" "A new title"
+bibterm undo muller99 > /dev/null
+hasnt "$(bibterm show muller99)" "A new title"
+bibterm tag muller99 to-read --rm imported > /dev/null
+has "$(bibterm search tag:to-read)" "muller99"
+has "$(bibterm history muller99)" "A new title"
+refused bibterm set muller99 type=nonsense
+bibterm rm muller99
+hasnt "$(bibterm ls)" "muller99"
+bibterm undo muller99 > /dev/null
+has "$(bibterm ls)" "muller99"
+
+step "collections"
+bibterm coll mv HPC/GPU Hardware/Accelerators
+has "$(bibterm coll ls)" "  Accelerators"
+has "$(bibterm search in:Hardware)" "waskom2021"
+bibterm coll put "Two words" waskom2021 > /dev/null
+has "$(bibterm search 'in:"Two words"')" "waskom2021"
+bibterm coll drop "Two words" waskom2021 > /dev/null
+bibterm coll rm "Two words"
+hasnt "$(bibterm coll ls)" "Two words"
+
+step "own types, libraries, searches and settings"
+bibterm type add poster name=Poster extends=presentation fields=session,board > /dev/null
+has "$(bibterm type show poster)" "board"
+bibterm add title="Our poster" session=A1 --type poster > /dev/null
+has "$(bibterm search type:poster)" "Our poster"
+refused bibterm type rm poster
+bibterm lib add Private > /dev/null
+bibterm add title="Secret" --lib Private > /dev/null
+has "$(bibterm search lib:Private)" "Secret"
+bibterm saved add new "year:2020.." > /dev/null
+has "$(bibterm search @new)" "waskom2021"
+bibterm config set lookup-email=me > /dev/null
+has "$(bibterm config ls)" "lookup-email"
+refused bibterm config set key-file=/home/me/key
+
+step "export BibTeX"
+bibterm bib 'waskom2021 OR muller99' -o export.bib
+grep -q '@inproceedings{muller99' export.bib || fail "entry is missing"
+grep -qF 'Study \& more' export.bib || fail "not escaped"
+
+step "several clients at once"
+for i in 1 2 3 4 5 6 7 8; do bibterm tag waskom2021 "parallel-$i" > /dev/null & done
+wait
+[ "$(bibterm count tag tag:parallel-1 | grep -c parallel-)" = 8 ] || fail "a tag was lost"
+
+step "move the data folder and use it there"
+mv "my data" "moved elsewhere"
+refused bibterm ls
+has "$out" "there is no bibterm data in"
+[ ! -e "my data" ] || fail "an empty data folder was created"
+refused bibterm-engine init --data "$work"
+bibterm-engine init --data "$work/moved elsewhere" > /dev/null
+bibterm get doe2024my refs.bib -o copy.bib > /dev/null
+cmp refs.bib copy.bib || fail "content differs"
+
+step "the default data folder needs no preparation"
+mkdir home2
+HOME="$work/home2" bibterm add title="First" > /dev/null
+[ -f home2/.local/share/bibterm/bibterm.db ] || fail "no database"
+
+step "lose the database and rebuild it"
+before=$(bibterm --json ls)
+rm "moved elsewhere/bibterm.db"
+refused bibterm ls
+has "$out" "rebuild"
+bibterm-engine rebuild > /dev/null
+[ "$before" = "$(bibterm --json ls)" ] || fail "something is different after the rebuild"
+has "$(bibterm check)" "all good"
+
+echo "all good"

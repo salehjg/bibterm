@@ -1,0 +1,118 @@
+#include "engine/server.hpp"
+
+#include <fstream>
+#include <map>
+
+namespace bt {
+namespace {
+
+struct Request {
+    Engine& engine;
+    Channel& channel;
+    const json& params;
+    fs::path body = {};  // set by a handler whose answer includes a file
+
+    std::string str(const char* name) const { return params.at(name).get<std::string>(); }
+    std::string str(const char* name, const char* fallback) const { return params.value(name, fallback); }
+};
+
+json hello(Request& r) {
+    r.engine.device = r.str("device", "unknown");
+    return {{"protocol", 1}, {"version", BIBTERM_VERSION}};
+}
+
+json put_blob(Request& r) {
+    FileStore::Writer writer(r.engine.files());
+    r.channel.read_body([&](std::string_view piece) { writer.write(piece); });
+    return {{"hash", writer.finish()}};
+}
+
+json get_blob(Request& r) {
+    const std::string hash = r.str("hash");
+    if (!r.engine.files().has(hash)) throw Error("not_found", "there is no such file");
+    r.body = r.engine.files().path(hash);
+    return json::object();
+}
+
+using Handler = json (*)(Request&);
+const std::map<std::string, Handler> kMethods{
+    {"hello", hello},
+    {"record.get", [](Request& r) { return r.engine.get(r.str("kind"), r.str("id")); }},
+    {"record.list", [](Request& r) { return r.engine.list(r.str("kind")); }},
+    {"record.create",
+     [](Request& r) {
+         return r.engine.create(r.str("kind"), r.params.at("record"), r.params.value("files", json::array()));
+     }},
+    {"record.edit",
+     [](Request& r) { return r.engine.edit(r.str("kind"), r.str("id"), r.params.at("changes")); }},
+    {"record.remove",
+     [](Request& r) {
+         r.engine.remove(r.str("kind"), r.str("id"));
+         return json(true);
+     }},
+    {"record.history", [](Request& r) { return r.engine.history(r.str("kind"), r.str("id")); }},
+    {"record.undo", [](Request& r) { return r.engine.undo(r.str("kind"), r.str("id")); }},
+    {"item.search",
+     [](Request& r) {
+         return r.engine.search(r.str("query", ""), r.str("sort", "-added"), r.params.value("limit", 100),
+                                r.params.value("offset", 0));
+     }},
+    {"item.count", [](Request& r) { return r.engine.count(r.str("query", ""), r.str("by")); }},
+    {"type.get", [](Request& r) { return r.engine.type(r.str("id")); }},
+    {"collection.find",
+     [](Request& r) {
+         return r.engine.collection(r.str("library", "main"), r.str("path"), r.params.value("create", false));
+     }},
+    {"blob.put", put_blob},
+    {"blob.get", get_blob},
+    {"file.add", [](Request& r) { return r.engine.add_file(r.str("item"), r.params.at("file")); }},
+    {"bibtex.import",
+     [](Request& r) {
+         return r.engine.import_bibtex(r.str("text"), r.params.value("defaults", json::object()));
+     }},
+    {"bibtex.export", [](Request& r) { return json(r.engine.export_bibtex(r.str("query", ""))); }},
+    {"check", [](Request& r) { return r.engine.check(r.params.value("repair", false)); }},
+    {"reindex",
+     [](Request& r) {
+         r.engine.reindex();
+         return json(true);
+     }},
+};
+
+}  // namespace
+
+void serve(Engine& engine, Channel& channel) {
+    channel.greet();
+    while (auto message = channel.receive()) {
+        json answer{{"jsonrpc", "2.0"}, {"id", message->value("id", json())}};
+        auto fail = [&](const std::string& code, const std::string& what, const json& data = nullptr) {
+            answer.erase("result");
+            answer["error"] = {
+                {"code", -32000}, {"message", what}, {"data", {{"code", code}, {"detail", data}}}};
+        };
+        fs::path body;
+        try {
+            const std::string method = message->value("method", "");
+            const json params = message->value("params", json::object());
+            auto handler = kMethods.find(method);
+            if (handler == kMethods.end()) throw Error("invalid", "unknown method: " + method);
+            Request request{engine, channel, params};
+            answer["result"] = handler->second(request);
+            body = request.body;
+        } catch (const Error& e) {
+            fail(e.code, e.what(), e.data);
+        } catch (const json::exception& e) {
+            fail("invalid", e.what());
+        } catch (const std::exception& e) {
+            fail("failed", e.what());
+        }
+        if (body.empty()) {
+            channel.send(answer);
+        } else {
+            std::ifstream in(body, std::ios::binary);
+            channel.send(answer, in, fs::file_size(body));
+        }
+    }
+}
+
+}  // namespace bt
