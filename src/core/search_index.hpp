@@ -4,13 +4,15 @@
 #include "core/database.hpp"
 #include "core/documents.hpp"
 #include "core/file_store.hpp"
+#include "core/passages.hpp"
 #include "core/query.hpp"
 
 namespace bt {
 
 class SearchIndex : public Follower {
   public:
-    SearchIndex(const fs::path& path, Database& db, const FileStore& files, const Documents& documents);
+    SearchIndex(const fs::path& path, Database& db, const FileStore& files, const Documents& documents,
+                Passages& passages);
     void catch_up() override;
     void rebuild() override;  // as a new file
 
@@ -22,10 +24,12 @@ class SearchIndex : public Follower {
     // What is still to do for the items, found out while indexing them. {"kind", "key", "name", "item"}:
     //   text    read the document with the hash `key`
     //   lookup  ask the services again
+    //   passages  prepare the text with this key for questions
     std::optional<json> next_task();
     void postpone(const json& task, int seconds);
+    void postpone_all(const std::string& kind, int seconds);
     void refresh(const std::string& id);  // after a task
-    json tasks();                         // {"text": n, "lookup": n}
+    json tasks();                         // {"text": n, "lookup": n, "passages": n}
 
   private:
     template <class F>
@@ -39,6 +43,7 @@ class SearchIndex : public Follower {
     Database& db_;
     const FileStore& files_;
     const Documents& documents_;
+    Passages& passages_;
 };
 
 }  // namespace bt

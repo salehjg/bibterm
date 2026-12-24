@@ -10,14 +10,9 @@
 
 namespace bt {
 
-static std::string setting(const json& settings, const char* name) {
-    const json value = settings.value(name, json());
-    return value.is_string() ? value.get<std::string>() : "";
-}
-
 // The language data for text recognition is fetched when it is needed for the first time.
 std::string Engine::languages() {
-    const std::string wanted = setting(get("setting", "main"), "ocr");
+    const std::string wanted = db_.setting("ocr");
     if (wanted.empty() || wanted == "off") return "";
     const fs::path folder = data_ / "cache" / "languages";
     fs::create_directories(folder);
@@ -49,7 +44,19 @@ static json first_pages(Documents& documents, const std::string& hash, const std
     return document;
 }
 
-Identified Engine::identify(const std::string& hash, const std::string& name, std::string& title) {
+Fetch Engine::remembering() {
+    return [this, answers = std::make_shared<std::map<std::string, Response>>()](const std::string& url,
+                                                                                 const Headers& headers) {
+        const auto known = answers->find(url);
+        if (known != answers->end()) return known->second;
+        const Response answer = fetch(url, headers);
+        if (answer.status == 200 || answer.status == 404) answers->emplace(url, answer);
+        return answer;
+    };
+}
+
+Identified Engine::identify(const std::string& hash, const std::string& name, std::string& title,
+                            const Fetch& services, bool with_ai) {
     Identified result;
     if (!Documents::readable(name)) return result;
     Clues clues;
@@ -66,8 +73,25 @@ Identified Engine::identify(const std::string& hash, const std::string& name, st
             if (e.code != "failed") throw;  // no connection to get the language data: go on without
         }
     if (!clues.titles.empty()) title = clues.titles[0];
-    if (setting(get("setting", "main"), "lookup") == "off") return result;
-    return Lookup(fetch).identify(clues);
+    if (db_.setting("lookup") == "off") return result;
+    result = Lookup(services).identify(clues);
+    // A language model may see what the title is. What it says is only searched for; the rules stay the same.
+    if (result.match || !result.complete || !with_ai || !ai("ai")) return result;
+    json said;
+    try {
+        said = json_in(chat_server().chat(prompt("title"), clues.front.substr(0, 4000)), '{');
+    } catch (const Error&) {
+        return result;  // it was only an attempt
+    }
+    const json guess = said.is_object() ? said.value("title", json()) : json();
+    if (!guess.is_string() || clues.front.find(fold(guess.get<std::string>())) == std::string::npos)
+        return result;
+    clues.dois.clear();
+    clues.isbns.clear();
+    clues.titles = {guess};
+    Identified by_guess = Lookup(services).identify(clues);
+    if (!by_guess.match && !result.suggestions.empty()) by_guess.suggestions = result.suggestions;
+    return by_guess;
 }
 
 // ---------- Duplicates ----------
@@ -148,7 +172,7 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
                 if (!other.value("trashed", false)) return {{"status", "exists"}, {"item", other}};
         attached.push_back(file);
         title = fs::path(name).stem();
-        found = identify(hash, name, title);
+        found = identify(hash, name, title, fetch);
     } else {
         const std::string text = source.at("id");
         const auto id = Lookup::recognize(text);
@@ -170,8 +194,7 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
         return {{"status", "found"}, {"item", create("item", item, attached)}};
     }
     item["fields"] = combined({{"title", title}}, given);
-    const bool looked =
-        !found.suggestions.empty() || !found.complete || setting(get("setting", "main"), "lookup") != "off";
+    const bool looked = !found.suggestions.empty() || !found.complete || db_.setting("lookup") != "off";
     if (!looked || !given.empty()) return {{"status", "added"}, {"item", create("item", item, attached)}};
     return write([&]() -> json {
         const std::string status = !found.complete             ? "retry"
@@ -215,11 +238,12 @@ json Engine::look_up(const std::string& ref) {
             return {{"status", "found"},
                     {"item", apply(item["id"], Lookup(fetch).by_id(*id).record, guessed)}};
 
+    const Fetch services = remembering();
     Identified found;
     std::string title;
     for (auto& file : item["files"])
         if (file["role"] == "main" && !found.match)
-            found = identify(current_versions(file).back()["hash"], file["name"], title);
+            found = identify(current_versions(file).back()["hash"], file["name"], title, services, true);
     if (!found.match && !guessed && !field("title").empty()) {
         // The item itself says what it is, just as the first page of a PDF would.
         Clues clues;
@@ -227,7 +251,7 @@ json Engine::look_up(const std::string& ref) {
         clues.lines = {{2, fold(field("title"))}};
         clues.usual_size = 1;
         clues.front = fold(text(fields.value("author", json())));
-        const Identified by_title = Lookup(fetch).identify(clues);
+        const Identified by_title = Lookup(services).identify(clues);
         if (by_title.match || found.suggestions.empty()) found = by_title;
     }
     if (found.match) return {{"status", "found"}, {"item", apply(item["id"], found.match->record, guessed)}};
@@ -273,12 +297,17 @@ bool Engine::work(int limit) {
             if ((*task)["kind"] == "text") {
                 if (!documents_.has_text(key)) documents_.extract(key, (*task)["name"], languages());
                 index_.refresh(item);
+            } else if ((*task)["kind"] == "passages") {
+                prepare(get("item", item), key);
+                index_.refresh(item);
             } else if (look_up(item)["status"] == "retry") {
                 index_.postpone(*task, 3600);
             }
         } catch (const std::exception& e) {
             std::fprintf(stderr, "bibterm-engine: %s\n", e.what());
             index_.postpone(*task, 3600);
+            // Usually the AI server is off, and then it is of no use to try all the others now.
+            if ((*task)["kind"] == "passages") index_.postpone_all("passages", 600);
         }
     }
     return true;

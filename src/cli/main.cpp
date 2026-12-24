@@ -70,6 +70,7 @@ int main(int argc, char** argv) {
     add_file_commands(app);
     add_record_commands(app);
     add_maintenance_commands(app);
+    add_ai_commands(app);
 
     app.add_subcommand("watch", "Show what any client changes, as it happens")->callback(watch);
     app.add_subcommand("reindex", "Rebuild the search index")->callback([&] { engine().call("reindex"); });

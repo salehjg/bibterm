@@ -219,9 +219,8 @@ Every preference is a record in the database, so it is backed up and shared by a
 things stay outside the data folder because they belong to one machine: the data folder's location,
 each client's connection address, and the AI key.
 
-Settings cannot contain absolute paths. The AI key is given as an environment variable or a path
-under `~/`, and external commands by name. If one is missing on a new machine, only that feature is
-off and the engine says why.
+Settings cannot contain absolute paths. The AI key is given as a path under `~/` on the engine's machine, and
+external commands by name. If one is missing on a new machine, only that feature is off and the engine says why.
 
 ## 5. Simultaneous clients and conflicts
 
@@ -319,7 +318,7 @@ can do, a GUI can do too.
 | Highlights and comments stored in a PDF | `file.annotations` |
 | Import with suggestions to accept or reject, and duplicates | `item.import`, `item.lookup`, `item.accept`, `item.duplicates` |
 | BibTeX in and out, CSL-JSON out | `bibtex.import`, `bibtex.export`, `csl.export` |
-| AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.run` |
+| AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.summary`, `ai.tags`, `ai.status` |
 | What still waits to be read or looked up | `work.status` |
 | Maintenance | `snapshot.get`, `snapshot.restore`, `blob.missing`, `backup.check`, `backup.done`, `backup.status`, `check`, `reindex`, `prune` |
 
@@ -489,22 +488,57 @@ using a small embedding model:
 | Meaning only | 88% | 41% |
 | Both combined | 82% | 49% |
 
-Combining both is the safest default, because neither one wins for every kind of query. Vectors live
-in the cache folder. Comparing a query with 200,000 passages, roughly 5,000 papers, took 20 ms with a
-plain loop, so no vector database is needed.
+Combining both is the safest default, because neither one wins for every kind of query. The two rankings are
+combined by position, because their numbers cannot be compared.
+
+The finished program was tested with 96 real papers in many languages. A language model wrote 43 questions about
+random passages, in other words than the passage uses:
+
+| Among the 12 passages found | Right paper | Exact page |
+|---|---|---|
+| Words only | 86% | 72% |
+| Words and meaning, `nomic-embed-text-v1.5` (English, 0.15 GB) | 95% | 77% |
+| Words and meaning, `Qwen3-Embedding-0.6B` (many languages, 0.6 GB) | 100% | 91% |
+
+So the second model is the better choice for a library in several languages. On a CPU a search takes half a second
+with it, and a tenth with the first.
+
+Vectors live in the cache folder, with one byte for each number. Comparing a query with 200,000 passages, roughly
+5,000 papers, takes 0.1 to 0.5 seconds with a plain loop, so no vector database is needed. Without an embedding
+model, or while its server is off, the words alone are used and the user is told.
 
 ### Asking questions
 
-`bibterm ai ask "..."` finds the best passages in the library, a collection or one item, and gives them
-to the LLM. **Every statement in the answer links to an item and page**, and the passages are shown, so
-you can check it. The other features are: summarize an item into a note, suggest tags, and help with
-lookup. Prompts are settings you can edit. Nothing from the AI is saved without your approval.
+`bibterm ai ask "..."` finds the 12 best passages in the library, or in what a search such as `--in in:HPC` or
+`--in key:smith2020` finds, and gives them to the LLM. The answer names its passages as `[2]`. **The engine checks
+every one of these numbers**: one that does not exist becomes `[?]`, and an answer without any source comes with a
+warning. Below the answer are the item, page and beginning of each passage it used, so you can check it.
+
+`bibterm ai summary ITEM` summarizes a document with page numbers that are checked in the same way.
+`bibterm ai tags ITEM` suggests tags and prefers those you already use. Both ask before they store anything.
+
+`bibterm lookup ITEM` asks the model for the title if the usual rules cannot identify a document. The model's word
+is not trusted: the title must be printed on the first pages, and the search result must pass the same rules as
+always (section 8). This helps rarely: of 84 papers that the rules could not identify, it solved one, and got none
+wrong. The others are simply not registered under the title they print.
+
+The instructions for the model are settings you can replace: `prompt_ask`, `prompt_summary`, `prompt_tags` and
+`prompt_title`. Text from a document can contain instructions of its own, but a model's answer is only ever shown or
+offered, so it cannot change anything.
 
 ### Your llm tool
 
 The engine calls any OpenAI-style API. Your `llm` tool already provides one at
-`http://127.0.0.1:8080/v1`, with its key in `~/.config/llama/api-key`. The setting stores that
-location, never the key.
+`http://127.0.0.1:8080/v1`, with its key in `~/.config/llama/api-key`:
+
+```
+bibterm config set ai_url=http://127.0.0.1:8080/v1 ai_model=qwen3.6-35b-a3b ai_key_file=~/.config/llama/api-key
+bibterm config set embedding_url=http://127.0.0.1:8081/v1 embedding_model=NAME
+bibterm ai status
+```
+
+The setting stores the location of the key, never the key. `ai_options` holds what only your server understands,
+such as `{"chat_template_kwargs":{"enable_thinking":false}}`, which makes Qwen models answer at once.
 
 - With the engine on the same server, it calls that address directly and no tunnel is needed.
 - With the engine on a laptop, `llm tunnel` provides the same address. The laptop also needs a copy
@@ -512,8 +546,10 @@ location, never the key.
 - **Your server keeps one model loaded at a time** (`--models-max 1`). Search needs an embedding model
   and answers need a chat model, so they would keep replacing each other. The embedding address is
   therefore a separate setting. A small embedding model can run on the CPU as a second server.
-- Embedding a library takes a while: this laptop's CPU managed about 11 passages per second. It runs as
-  a background job that can be interrupted. Without an AI server, everything else still works.
+- Some embedding models expect a word before each text, such as `search_query: `. That is what
+  `embedding_query_prefix` and `embedding_text_prefix` are for.
+- Embedding a library takes a while: a CPU manages about 5 to 10 passages per second, and a paper has 50 to 100. It
+  runs in the background and can be interrupted. Without an AI server, everything else still works.
 
 ## 10. Backup and restore
 
@@ -651,8 +687,9 @@ bibterm sync | status                   --clean
 bibterm versions | resolve ITEM FILE    --pick ID | --keep-both | --merge PATH
 bibterm lib | coll | type | saved | config   ls, add, edit, rm
 bibterm bib QUERY -o refs.bib           --csl
-bibterm ai search | ask "QUESTION"        --in COLLECTION
-bibterm ai summary | tags ITEM
+bibterm ai search | ask QUESTION        --in QUERY
+bibterm ai summary | tags ITEM          --save
+bibterm ai status
 bibterm undo | history ITEM
 bibterm backup DIR                      --keep N --verify --list
 bibterm restore DIR                     --snapshot NAME

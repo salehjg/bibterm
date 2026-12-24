@@ -16,7 +16,9 @@ class Client {
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 
-    json call(const std::string& method, const json& params = json::object());
+    // `on_text` gets what the engine sends before the answer is complete, if "stream" is true in `params`.
+    json call(const std::string& method, const json& params = json::object(),
+              const std::function<void(const std::string&)>& on_text = nullptr);
     // Calls that send a file along, or receive one, whose content is then compared with the "hash" in the
     // answer.
     json send(const std::string& method, const json& params, const fs::path& file);
@@ -30,7 +32,7 @@ class Client {
   private:
     void start(const std::vector<std::string>& command);
     int stop();  // returns the exit status of the process, if there was one
-    json answer();
+    json answer(const std::function<void(const std::string&)>& on_text = nullptr);
 
     int64_t next_id_ = 0;
     pid_t process_ = -1;

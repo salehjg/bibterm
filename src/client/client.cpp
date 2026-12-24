@@ -123,8 +123,10 @@ int Client::stop() {
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-json Client::answer() {
+json Client::answer(const std::function<void(const std::string&)>& on_text) {
     auto message = channel_->receive();
+    for (; message && message->contains("method"); message = channel_->receive())
+        if (on_text) on_text(message->at("params").at("text"));
     if (!message) throw Error("unreachable", "the engine closed the connection");
     if (message->contains("error")) {
         const json& error = message->at("error");
@@ -135,9 +137,10 @@ json Client::answer() {
     return message->at("result");
 }
 
-json Client::call(const std::string& method, const json& params) {
+json Client::call(const std::string& method, const json& params,
+                  const std::function<void(const std::string&)>& on_text) {
     channel_->send({{"jsonrpc", "2.0"}, {"id", ++next_id_}, {"method", method}, {"params", params}});
-    return answer();
+    return answer(on_text);
 }
 
 json Client::send(const std::string& method, const json& params, const fs::path& file) {

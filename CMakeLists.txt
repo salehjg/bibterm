@@ -23,10 +23,10 @@ target_link_libraries(bibterm_base PUBLIC bibterm_options json PRIVATE mbedcrypt
 
 add_library(bibterm_engine_lib STATIC
     src/core/sqlite.cpp src/core/database.cpp src/core/file_store.cpp src/core/journal.cpp
-    src/core/search_index.cpp src/core/query.cpp src/core/bibtex.cpp src/core/csl.cpp src/core/fold.cpp
-    src/core/process.cpp src/core/document_text.cpp src/engine/http.cpp src/engine/lookup.cpp
-    src/core/documents.cpp src/engine/defaults.cpp src/engine/engine.cpp src/engine/files.cpp
-    src/engine/import.cpp
+    src/core/search_index.cpp src/core/passages.cpp src/core/query.cpp src/core/bibtex.cpp src/core/csl.cpp
+    src/core/fold.cpp src/core/process.cpp src/core/document_text.cpp src/core/documents.cpp
+    src/engine/defaults.cpp src/engine/engine.cpp src/engine/files.cpp src/engine/import.cpp
+    src/engine/http.cpp src/engine/lookup.cpp src/engine/ai.cpp src/engine/assistant.cpp
     src/engine/backup.cpp src/engine/check.cpp src/engine/server.cpp)
 target_link_libraries(bibterm_engine_lib PUBLIC bibterm_base sqlite PRIVATE httplib)
 set_source_files_properties(src/engine/http.cpp PROPERTIES COMPILE_DEFINITIONS
@@ -43,7 +43,8 @@ add_executable(bibterm-engine src/engine/main.cpp)
 target_link_libraries(bibterm-engine PRIVATE bibterm_engine_lib cli11)
 
 add_executable(bibterm
-    src/cli/main.cpp src/cli/common.cpp src/cli/items.cpp src/cli/files.cpp src/cli/maintenance.cpp src/cli/records.cpp)
+    src/cli/main.cpp src/cli/common.cpp src/cli/items.cpp src/cli/files.cpp src/cli/records.cpp
+    src/cli/maintenance.cpp src/cli/ai.cpp)
 target_link_libraries(bibterm PRIVATE bibterm_client cli11)
 target_precompile_headers(bibterm PRIVATE <CLI11.hpp> <nlohmann/json.hpp>)
 

@@ -19,6 +19,13 @@ using Fetch = std::function<Response(const std::string& url, const Headers& head
 // Follows redirects, and waits and tries again if the service is busy.
 Response http_get(const std::string& url, const Headers& headers);
 
+// Sends JSON. `on_data`, if given, gets a good answer in pieces as it comes, and stops it by returning false.
+using Receiver = std::function<bool(std::string_view)>;
+using Post = std::function<Response(const std::string& url, const Headers& headers, const std::string& body,
+                                    const Receiver& on_data)>;
+Response http_post(const std::string& url, const Headers& headers, const std::string& body,
+                   const Receiver& on_data);
+
 std::string url_encoded(const std::string& text);
 
 }  // namespace bt

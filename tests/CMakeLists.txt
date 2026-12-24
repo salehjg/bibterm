@@ -1,12 +1,14 @@
-add_executable(unit_tests unit.cpp documents.cpp)
-target_link_libraries(unit_tests PRIVATE bibterm_engine_lib bibterm_client doctest)
+add_executable(unit_tests unit.cpp documents.cpp assistant.cpp)
+add_executable(fake_ai fake_ai.cpp)
+target_link_libraries(unit_tests PRIVATE bibterm_engine_lib bibterm_client doctest httplib)
+target_link_libraries(fake_ai PRIVATE bibterm_base httplib)
 
 add_executable(lookup_test EXCLUDE_FROM_ALL lookup.cpp)  # not part of ctest, see there
 target_link_libraries(lookup_test PRIVATE bibterm_engine_lib)
 add_dependencies(lookup_test bibterm-pdf)
 add_dependencies(unit_tests bibterm-pdf)
 # Beside bibterm-pdf, which the engine expects in its own folder.
-set_target_properties(lookup_test unit_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
+set_target_properties(lookup_test unit_tests fake_ai PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 # The slow ones run on their own, so that ctest -j can run them at the same time.
 set(slow "many clients*" "killed writers*" "damage is found*")
@@ -22,8 +24,9 @@ foreach(mode local ssh socket)
     add_test(NAME cli_${mode} COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/cli.sh $<TARGET_FILE_DIR:bibterm> ${mode})
 endforeach()
 add_test(NAME backup COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/backup.sh $<TARGET_FILE_DIR:bibterm>)
+add_test(NAME ai COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/ai.sh $<TARGET_FILE_DIR:bibterm>)
 add_test(NAME devices COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/devices.sh $<TARGET_FILE_DIR:bibterm>)
 add_test(NAME remote COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/remote.sh $<TARGET_FILE_DIR:bibterm>)
-set_tests_properties(${tests} cli_local cli_ssh cli_socket backup devices remote everything_else PROPERTIES TIMEOUT 60)
+set_tests_properties(${tests} cli_local cli_ssh cli_socket backup ai devices remote everything_else PROPERTIES TIMEOUT 60)
 # These need an ssh server program on this machine.
 set_tests_properties(cli_ssh cli_socket remote PROPERTIES SKIP_RETURN_CODE 77)

@@ -134,6 +134,18 @@ json document_text(Request& r) {
     return r.engine.documents().text(r.str("hash"));
 }
 
+// ---------- Answers of a language model ----------
+
+// With "stream": true the client gets the answer in pieces while it is written, as messages without an ID:
+// {"method": "ai.text", "params": {"text": ...}}. Another request, or the end of the connection, stops it.
+Receiver live(Request& r) {
+    return [&channel = r.channel, stream = r.params.value("stream", false)](std::string_view piece) {
+        if (stream && !piece.empty())
+            channel.send({{"jsonrpc", "2.0"}, {"method", "ai.text"}, {"params", {{"text", piece}}}});
+        return !channel.readable(0);
+    };
+}
+
 using Handler = json (*)(Request&);
 const std::map<std::string, Handler> kMethods{
     {"hello",
@@ -214,6 +226,14 @@ const std::map<std::string, Handler> kMethods{
          r.engine.backup_done(r.params.at("last"));
          return json(true);
      }},
+    {"ai.status", [](Request& r) { return r.engine.ai_status(); }},
+    {"ai.search",
+     [](Request& r) {
+         return r.engine.passages(r.str("question"), r.str("query", ""), r.params.value("limit", size_t{10}));
+     }},
+    {"ai.ask", [](Request& r) { return r.engine.ask(r.str("question"), r.str("query", ""), live(r)); }},
+    {"ai.summary", [](Request& r) { return json(r.engine.summarize(r.str("id"), live(r))); }},
+    {"ai.tags", [](Request& r) { return r.engine.suggest_tags(r.str("id")); }},
     {"backup.status", [](Request& r) { return r.engine.backup_status(); }},
     {"prune", [](Request& r) { return r.engine.prune(r.params.value("really", false)); }},
     {"check", [](Request& r) { return r.engine.check(r.params.value("repair", false)); }},

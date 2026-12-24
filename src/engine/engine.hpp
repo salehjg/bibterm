@@ -6,6 +6,7 @@
 #include "core/file_store.hpp"
 #include "core/journal.hpp"
 #include "core/search_index.hpp"
+#include "engine/ai.hpp"
 #include "engine/lookup.hpp"
 
 namespace bt {
@@ -76,6 +77,16 @@ class Engine {
     std::string export_bibtex(const std::string& query);
     json export_csl(const std::string& query);  // for word processors and citation tools
 
+    // With the help of a language model (assistant.cpp). Nothing here changes any record. `query` limits it
+    // to some items. A passage is {"number", "item", "citekey", "title", "file", "page", "text"}; those from
+    // notes and abstracts have no page.
+    json passages(const std::string& question, const std::string& query, size_t limit);
+    // Returns {"answer", "passages"}; the answer names them as [2]. Those it does name have "cited": true.
+    json ask(const std::string& question, const std::string& query, const Receiver& on_text = nullptr);
+    std::string summarize(const std::string& ref, const Receiver& on_text = nullptr);
+    json suggest_tags(const std::string& ref);
+    json ai_status();  // tries both servers
+
     // Backup, restore and cleaning up (backup.cpp).
     // Writes a copy of the database as it is now. Returns what a backup needs: the hash and size of the copy,
     // the contents it refers to, and what is damaged.
@@ -94,7 +105,8 @@ class Engine {
     FileStore& files() { return files_; }
     fs::path cache() const { return data_ / "cache"; }
     Documents& documents() { return documents_; }
-    Fetch fetch = http_get;          // tests replace it
+    Fetch fetch = http_get;  // tests replace these two
+    Post post = http_post;
     std::string identity();          // of the data, wherever it is
     std::string device = "unknown";  // recorded with every change
 
@@ -120,7 +132,16 @@ class Engine {
     json& file_of(json& item, const std::string& id);
     Query parse(const std::string& query);
     std::string languages();
-    Identified identify(const std::string& hash, const std::string& name, std::string& title);
+    // One lookup may ask the services for the same thing several times. This remembers the answers.
+    Fetch remembering();
+    Identified identify(const std::string& hash, const std::string& name, std::string& title,
+                        const Fetch& services, bool with_ai = false);
+    std::optional<Ai> ai(const std::string& kind);  // "ai" or "embedding"; nothing if it is not set up
+    Ai chat_server();                               // throws if it is not set up
+    std::string prompt(const std::string& name);
+    json pages_of(const json& item, const TextSource& source);
+    std::string excerpt(const json& item);
+    void prepare(const json& item, const std::string& key);  // for questions
     std::optional<json> same_work(const json& record);
     json apply(const std::string& ref, const json& record, bool replace);
     void catch_up();
@@ -132,6 +153,7 @@ class Engine {
     FileStore files_;
     Documents documents_;
     Journal journal_;
+    Passages passages_;
     SearchIndex index_;
 };
 

@@ -161,7 +161,13 @@ json Engine::prune(bool really) {
     Transaction transaction(db_.sql);
     if (really) used = contents(db_, false);
     const FileStore::Unused unused = files_.unused(used, really);
-    if (really) documents_.forget_removed();
+    if (really) {
+        documents_.forget_removed();
+        std::set<std::string> texts;
+        for (auto& item : db_.find("item"))
+            for (auto& source : text_sources(item)) texts.insert(source.key);
+        passages_.forget_if([&](const std::string& key) { return !texts.contains(key); });
+    }
     return {{"versions", versions}, {"contents", unused.count}, {"bytes", unused.bytes}};
 }
 

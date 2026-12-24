@@ -1,0 +1,117 @@
+#pragma once
+// A server with an OpenAI-style API that knows nothing, but can fail in every way a real one does. The name
+// of the model says how it behaves.
+#include <httplib.h>
+
+#include <atomic>
+#include <map>
+#include <nlohmann/json.hpp>
+#include <thread>
+
+class FakeAi {
+  public:
+    using json = nlohmann::json;
+
+    FakeAi() {
+        server_.Post("/v1/embeddings", [this](const httplib::Request& r, httplib::Response& out) {
+            const json body = json::parse(r.body);
+            if (!allowed(r, out)) return;
+            json data = json::array();
+            for (auto& text : body["input"]) {
+                ++embedded;
+                data.push_back({{"index", data.size()}, {"embedding", vector(text)}});
+            }
+            std::reverse(data.begin(), data.end());  // the order is not promised, the index counts
+            if (body["model"] == "wrong") data.erase(data.begin());
+            out.set_content(json{{"data", data}}.dump(), "application/json");
+        });
+        server_.Post("/v1/chat/completions", [this](const httplib::Request& r, httplib::Response& out) {
+            const json body = json::parse(r.body);
+            if (!allowed(r, out)) return;
+            const std::string model = body.value("model", "");
+            last = body;
+            if (model == "loading" && ++loading_ < 2) {
+                out.status = 503;
+                out.set_content(R"({"error": {"message": "Loading model"}})", "application/json");
+            } else if (model == "too-long") {
+                out.status = 400;
+                out.set_content(R"({"error": {"message": "the request exceeds the context size"}})",
+                                "application/json");
+            } else if (model == "not-streaming") {
+                out.set_content(json{{"choices", {{{"message", {{"content", answer}}}}}}}.dump(),
+                                "application/json");
+            } else {
+                stream(model, out);
+            }
+        });
+        port = server_.bind_to_any_port("127.0.0.1");
+        thread_ = std::thread([this] { server_.listen_after_bind(); });
+        server_.wait_until_ready();
+    }
+    ~FakeAi() {
+        server_.stop();
+        thread_.join();
+    }
+    std::string url() const { return "http://127.0.0.1:" + std::to_string(port) + "/v1"; }
+
+    int port = 0;
+    std::string answer = "It is so [1]. This is made up [99].", key;
+    json last;                      // the last request for an answer
+    std::atomic<int> embedded = 0;  // texts
+    std::atomic<int> pieces = 0;    // of answers, sent
+
+  private:
+    bool allowed(const httplib::Request& r, httplib::Response& out) {
+        if (key.empty() || r.get_header_value("Authorization") == "Bearer " + key) return true;
+        out.status = 401;
+        return false;
+    }
+
+    // Words with the same meaning give the same vector, which is all this model understands.
+    static std::vector<double> vector(const std::string& text) {
+        static const std::map<std::string, std::string> meaning{
+            {"automobile", "car"}, {"vehicle", "car"}, {"quick", "fast"}, {"rapid", "fast"}};
+        std::vector<double> out(256, 0.001);
+        std::string word;
+        for (char c : text + " ")
+            if (std::isalpha(static_cast<unsigned char>(c))) {
+                word += static_cast<char>(std::tolower(c));
+            } else if (!word.empty()) {
+                const auto found = meaning.find(word);
+                out[std::hash<std::string>{}(found == meaning.end() ? word : found->second) % out.size()] +=
+                    1;
+                word.clear();
+            }
+        return out;
+    }
+
+    void stream(const std::string& model, httplib::Response& out) {
+        out.set_chunked_content_provider("text/event-stream", [this, model, at = size_t{0}, thoughts = 0](
+                                                                  size_t, httplib::DataSink& sink) mutable {
+            json delta;
+            if (model == "thinking" && thoughts < 3) {
+                ++thoughts;
+                delta["reasoning_content"] = "hmm";
+            } else {
+                if (model == "breaks-off" && at > 4) return false;
+                if (model == "endless") std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                delta["content"] = model == "silent" ? "" : model == "endless" ? "on " : answer.substr(at, 3);
+                at += 3;
+            }
+            const std::string line = "data: " + json{{"choices", {{{"delta", delta}}}}}.dump() + "\n\n";
+            // Cut anywhere, as networks do.
+            sink.write(line.data(), 9);
+            sink.write(line.data() + 9, line.size() - 9);
+            ++pieces;
+            if (at >= answer.size() && model != "endless") {
+                sink.write("data: [DONE]\n\n", 14);
+                sink.done();
+            }
+            return true;
+        });
+    }
+
+    httplib::Server server_;
+    std::thread thread_;
+    std::atomic<int> loading_ = 0;
+};

@@ -38,8 +38,8 @@ static std::unique_ptr<Sqlite> open_index(const fs::path& path) {
 }
 
 SearchIndex::SearchIndex(const fs::path& path, Database& db, const FileStore& files,
-                         const Documents& documents)
-    : path_(path), db_(db), files_(files), documents_(documents) {
+                         const Documents& documents, Passages& passages)
+    : path_(path), db_(db), files_(files), documents_(documents), passages_(passages) {
     try {
         FileLock lock(path_.string() + ".lock");
         sql_ = open_index(path_);
@@ -150,6 +150,12 @@ void SearchIndex::index(const std::string& id) {
         sql_->run("INSERT OR IGNORE INTO task VALUES (?, 'lookup', '', '', 0)", id);
     else
         sql_->run("DELETE FROM task WHERE item = ? AND kind = 'lookup'", id);
+    for (auto& source : text_sources(*item))
+        if ((source.file.is_null() ||
+             (source.note ? files_.has(source.key) : documents_.has_text(source.key))) &&
+            passages_.missing(source.key))
+            sql_->run("INSERT OR IGNORE INTO task VALUES (?, 'passages', ?, ?, 0)", id, source.key,
+                      source.name);
     const json& fields = item->at("fields");
     auto field = [&](const char* name) { return fields.contains(name) ? joined(fields.at(name)) : ""; };
     std::string other = item->value("citekey", "") + "\n" + joined(item->at("tags"));
@@ -225,7 +231,8 @@ json SearchIndex::count(const Query& query, const std::string& by) {
 std::optional<json> SearchIndex::next_task() {
     return healing([&]() -> std::optional<json> {
         auto row = sql_->query(
-            "SELECT item, kind, key, name FROM task WHERE after <= unixepoch() ORDER BY kind, rowid LIMIT 1");
+            "SELECT item, kind, key, name FROM task WHERE after <= unixepoch() "
+            "ORDER BY kind = 'passages', kind, rowid LIMIT 1");
         if (!row.step()) return std::nullopt;
         return json{{"item", row.str(0)}, {"kind", row.str(1)}, {"key", row.str(2)}, {"name", row.str(3)}};
     });
@@ -239,6 +246,10 @@ void SearchIndex::postpone(const json& task, int seconds) {
     });
 }
 
+void SearchIndex::postpone_all(const std::string& kind, int seconds) {
+    healing([&] { sql_->run("UPDATE task SET after = unixepoch() + ? WHERE kind = ?", seconds, kind); });
+}
+
 void SearchIndex::refresh(const std::string& id) {
     healing([&] {
         Transaction transaction(*sql_);
@@ -250,7 +261,7 @@ void SearchIndex::refresh(const std::string& id) {
 
 json SearchIndex::tasks() {
     return healing([&]() -> json {
-        json out{{"text", 0}, {"lookup", 0}};
+        json out{{"text", 0}, {"lookup", 0}, {"passages", 0}};
         auto row = sql_->query("SELECT kind, count(*) FROM task GROUP BY kind");
         while (row.step()) out[row.str(0)] = row.num(1);
         return out;

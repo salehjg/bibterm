@@ -27,6 +27,7 @@ class Statement {
     }
     bool step();  // true while there is a row
     std::string str(int column) const;
+    std::string_view bytes(int column) const;  // valid until the next step()
     int64_t num(int column) const;
     bool null(int column) const;
 

@@ -53,7 +53,8 @@ Engine::Engine(const fs::path& data)
       files_(data_ / "files"),
       documents_(files_, data_ / "cache"),
       journal_(data_ / "journal", db_),
-      index_(data_ / "cache" / "search.db", db_, files_, documents_) {
+      passages_(data_ / "cache" / "passages.db", db_),
+      index_(data_ / "cache" / "search.db", db_, files_, documents_, passages_) {
     if (db_.last_change() == 0) {
         Transaction transaction(db_.sql);
         for (auto& [kind, records] : default_records().items())
@@ -152,7 +153,7 @@ json Engine::create(const std::string& kind, json record, const json& files) {
 
 json Engine::edit(const std::string& kind, const std::string& ref, const json& changes) {
     static const std::set<std::string> fixed{"id", "rev", "created", "modified"};
-    bool recognition_changed = false;
+    bool ai_changed = false, recognition_changed = false;
     const json saved = write([&] {
         const json before = get(kind, ref);
         check_changeable(kind, before["id"]);
@@ -189,12 +190,13 @@ json Engine::edit(const std::string& kind, const std::string& ref, const json& c
         }
         if (!conflicts.empty()) throw Error("conflict", "this was changed by another client", conflicts);
         recognition_changed = kind == "setting" && record.value("ocr", json()) != before.value("ocr", json());
+        for (auto name : {"ai_url", "embedding_url", "embedding_model"})
+            ai_changed =
+                ai_changed || (kind == "setting" && record.value(name, json()) != before.value(name, json()));
         return record == before ? before : save(kind, record);
     });
-    if (recognition_changed) {
-        documents_.forget_scanned();
-        reindex();
-    }
+    if (recognition_changed) documents_.forget_scanned();
+    if (recognition_changed || ai_changed) reindex();  // which finds out what there is to do
     return saved;
 }
 

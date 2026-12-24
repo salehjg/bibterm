@@ -42,6 +42,10 @@ std::string Statement::str(int column) const {
     auto* data = reinterpret_cast<const char*>(sqlite3_column_text(statement_, column));
     return data ? std::string(data, static_cast<size_t>(sqlite3_column_bytes(statement_, column))) : "";
 }
+std::string_view Statement::bytes(int column) const {
+    auto* data = static_cast<const char*>(sqlite3_column_blob(statement_, column));
+    return {data ? data : "", static_cast<size_t>(sqlite3_column_bytes(statement_, column))};
+}
 int64_t Statement::num(int column) const { return sqlite3_column_int64(statement_, column); }
 bool Statement::null(int column) const { return sqlite3_column_type(statement_, column) == SQLITE_NULL; }
 

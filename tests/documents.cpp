@@ -361,6 +361,65 @@ TEST_CASE("only what is certain is applied") {
     }
 }
 
+TEST_CASE("a language model may find the title, but the rules decide") {
+    Folder folder;
+    Engine e(folder);
+    Services services;
+    services.add("10.1/right", kTitle, {"Miller", "Smith"});
+    const Fetch all = services.fetch();
+    std::vector<std::string> searched;
+    e.fetch = [&](const std::string& url, const Headers& headers) -> Response {
+        const size_t query = url.find("query.bibliographic=");
+        if (query == url.npos) return all(url, headers);
+        searched.push_back(url.substr(query));
+        // Unlike the other services here, this one finds only what is searched for.
+        return url.find("emarkable") != url.npos ? all(url, headers)
+                                                  : Response{200, R"({"message": {"items": []}})"};
+    };
+    std::string said = "The title is {\"title\": \"A Remarkable Method for Testing Programs\"}.";
+    e.post = [&](const std::string&, const Headers&, const std::string&, const Receiver&) -> Response {
+        return {200, json{{"choices", {{{"message", {{"content", said}}}}}}}.dump()};
+    };
+    Page page{{24, "International Journal of Everything"},
+              {22, "Special issue on the state of the art"},
+              {20, "Selected and extended contributions"},
+              {14, kTitle},
+              {12, "Ann Miller and Ann Smith"}};
+    for (int i = 0; i < 12; ++i) page.push_back({10, kFiller});
+    const json item = e.import_item(source(e, pdf({page})), json::object(), false)["item"];
+    CHECK(e.look_up(item["id"])["status"] == "unknown");
+    std::set<std::string> different(searched.begin(), searched.end());
+    searched.clear();
+
+    e.edit("setting", "main", json::array({{{"path", "/ai_url"}, {"new", "http://ai/v1"}}}));
+    SUBCASE("the title is on the page, and so are the authors") {
+        CHECK(e.look_up(item["id"])["status"] == "found");
+        CHECK(e.get("item", item["id"])["fields"]["doi"] == "10.1/right");
+        CHECK(searched.size() == different.size() + 1);  // nothing is asked twice
+    }
+    SUBCASE("a title that is not on the page is ignored") {
+        said = R"({"title": "A remarkable method for something else"})";
+        CHECK(e.look_up(item["id"])["status"] == "unknown");
+        CHECK(searched.size() == different.size());
+    }
+    SUBCASE("the authors are other ones") {
+        services.add("10.1/right", kTitle, {"Garcia", "Kowalski"});
+        CHECK(e.look_up(item["id"])["status"] == "unsure");
+    }
+    SUBCASE("it does not know") {
+        said = R"({"title": null})";
+        CHECK(e.look_up(item["id"])["status"] == "unknown");
+        said = "Sorry.";
+        CHECK(e.look_up(item["id"])["status"] == "unknown");
+    }
+    SUBCASE("it does not work") {
+        e.post = [&](const std::string&, const Headers&, const std::string&, const Receiver&) {
+            return Response{};
+        };
+        CHECK(e.look_up(item["id"])["status"] == "unknown");  // what the services said still counts
+    }
+}
+
 TEST_CASE("importing") {
     Folder folder;
     Engine e(folder);

@@ -23,6 +23,7 @@ bool readable(const json& value);  // prints JSON if --json was given, else true
 void print_item(const json& item);
 void print_item_line(const json& item);
 std::string size_text(const json& version);
+bool confirmed(const std::string& question);  // false if nobody is there to answer
 
 // Arguments
 std::pair<std::string, json> assignment(const std::string& s);  // "name=value"
@@ -43,6 +44,7 @@ void add_item_commands(CLI::App& app);
 void add_record_commands(CLI::App& app);  // libraries, types, collections, saved searches, settings
 void add_file_commands(CLI::App& app);
 void add_maintenance_commands(CLI::App& app);
+void add_ai_commands(CLI::App& app);
 void remind_of_changes();  // on standard error, if edited files wait for bibterm sync
 
 }  // namespace bt

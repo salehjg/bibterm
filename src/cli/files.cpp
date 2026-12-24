@@ -188,6 +188,8 @@ void status() {
         const json work = engine().call("work.status");
         if (work["text"] != 0)
             std::cout << "Documents still to be read, for searching their text: " << work["text"] << "\n";
+        if (work["passages"] != 0)
+            std::cout << "Documents still to be prepared for questions: " << work["passages"] << "\n";
         if (work["lookup"] != 0) std::cout << "Items to look up again: " << work["lookup"] << "\n";
         const json unsure = engine().call("item.search", {{"query", "is:unsure"}, {"limit", 0}});
         if (unsure["total"] != 0)

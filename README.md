@@ -3,8 +3,9 @@
 A bibliography and file manager. An engine keeps your items, PDFs and notes; frontends only talk to it.
 Everything is built from source and needs nothing but the C library at run time.
 
-**Status:** early. It identifies PDFs, searches their text, works on one machine, over ssh and offline, and has backups. AI
-search is planned; see the [progress report](docs/plan-base/PROGRESS.md) and the [design](docs/plan-base/PLAN.md).
+**Status:** early. It identifies PDFs, searches their text, works on one machine, over ssh and offline, has backups, and
+answers questions from your library with a local language model. See the [progress report](docs/plan-base/PROGRESS.md)
+and the [design](docs/plan-base/PLAN.md).
 
 ## Install
 
@@ -84,6 +85,25 @@ bibterm export DIR                               # a readable tree with a .bib f
 ```
 
 A backup has everything, including settings, types and history. Later ones only copy what is new.
+
+## Questions, with a local language model
+
+Optional. It needs a server with an OpenAI-style API, such as `llama-server`, that the engine's machine can reach.
+
+```
+bibterm config set ai_url=http://127.0.0.1:8080/v1 ai_model=NAME ai_key_file=~/.config/llama/api-key
+bibterm config set embedding_url=http://127.0.0.1:8081/v1 embedding_model=NAME   # finds by meaning, not only words
+bibterm ai ask "Which preconditioner works best on GPUs?" --in in:HPC
+bibterm ai search "memory limits of sparse solvers"
+bibterm ai summary | tags  doe2024title
+```
+
+Answers name the item and page they come from, and bibterm checks that these exist. Nothing is stored unless you
+agree. For embeddings, `Qwen3-Embedding-0.6B` works well and runs on a CPU:
+
+```
+llama-server -m Qwen3-Embedding-0.6B-Q8_0.gguf --embeddings --pooling last -ub 2048 -b 2048 --port 8081
+```
 
 ## Use
 

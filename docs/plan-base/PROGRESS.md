@@ -2,8 +2,9 @@
 
 Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
 
-**Status: M1 to M5 are done.** bibterm reads and identifies PDFs, works on one machine, over ssh and offline, and has
-backup, restore and repair. Next is M6: search by meaning, questions and summaries with a local LLM.
+**Status: M1 to M6 are done.** bibterm reads and identifies PDFs, works on one machine, over ssh and offline, has
+backup, restore and repair, and answers questions from your library with a local LLM. Next is M7: taking over
+libraries from Zotero and Papis.
 
 ## Milestones
 
@@ -15,9 +16,26 @@ backup, restore and repair. Next is M6: search by meaning, questions and summari
 | M3 | Versions, conflicts, notes, working copies, offline queue | Done |
 | M4 | PDF reading and metadata lookup | Done |
 | M5 | Backup, restore, check, prune | Done |
-| M6 | Search by meaning, questions, summaries, tags | Not started |
+| M6 | Search by meaning, questions, summaries, tags | Done |
 | M7 | Migration from Zotero and Papis | Not started |
 | M8 | GUI | Not started, planned separately |
+
+## M6: what was checked
+
+| Check | Result |
+|---|---|
+| Finding passages: 43 questions about random passages of 96 real papers, in other words and many languages | Among the 12 passages found: the right paper 86% by words only, 95% with a small English model, 100% with a small multilingual one. The exact page: 72%, 77%, 91% |
+| Real answers of `qwen3.6-35b-a3b` on the user's server to 24 of these questions, with the English model | 22 cite the right paper, 16 the exact page. All 52 cited passages are on the page the answer names |
+| A question the library cannot answer | The model says so, and bibterm warns that no source is named |
+| An answer that cites a passage or page that does not exist | The number becomes `[?]`, with a warning |
+| A server that is off, refuses the key, is still loading, breaks off, sends nonsense, thinks aloud, does not stream, or never stops | A clear message, or the right answer. Stopping the request also stops the model |
+| The key | Only its path is stored. It is in no file of the data folder |
+| Titles found by the model, for 84 papers that the rules could not identify | 1 more identified, none wrong |
+| 200,000 passages, about 5,000 papers | Found in 0.1 to 0.5 s |
+| Release and sanitizer builds, clean Debian 13 and 12 | All tests pass, nothing reported |
+
+These tests also showed that whole paragraphs were sometimes looked up as titles, which took the services ten seconds
+each, and that searches came faster than Crossref allows. Both are fixed, and no identification changed.
 
 ## M5: what was checked
 
@@ -224,4 +242,4 @@ Nothing.
 
 ## Next step
 
-M6: search by meaning, questions with cited pages, summaries and tags, through your local LLM server.
+M7: taking over libraries from Zotero and Papis, with counts that match.

@@ -14,14 +14,6 @@ void progress(size_t done, size_t all) {
         std::cerr << "\r" << done << " of " << all << " files" << (done == all ? "\n" : "") << std::flush;
 }
 
-bool confirmed(const std::string& question) {
-    if (!isatty(0)) return false;
-    std::cerr << question << " [y/N] ";
-    std::string answer;
-    std::getline(std::cin, answer);
-    return answer == "y" || answer == "yes";
-}
-
 void check(bool repair, const std::string& backup) {
     json result = engine().call("check", {{"repair", repair || !backup.empty()}});
     if (!backup.empty()) {

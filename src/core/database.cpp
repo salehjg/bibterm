@@ -41,6 +41,11 @@ std::vector<json> Database::find(const std::string& kind, const std::string& con
     return out;
 }
 
+std::string Database::setting(const std::string& name) {
+    const json value = get("setting", "main").value_or(json::object()).value(name, json());
+    return value.is_string() ? value.get<std::string>() : value.is_null() ? "" : text(value);
+}
+
 json Database::put(const std::string& kind, json record, const std::string& device) {
     record["rev"] = record.value("rev", 0) + 1;
     record["modified"] = now();

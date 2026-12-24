@@ -1,5 +1,8 @@
 // Commands for the other records: libraries, types, collections, saved searches and settings.
 
+#include <cstdlib>
+#include <cstring>
+
 #include "cli/common.hpp"
 
 namespace bt {
@@ -134,7 +137,15 @@ void add_record_commands(CLI::App& app) {
     });
     c = group->add_subcommand("set", "Change NAME=VALUE...");
     c->add_option("values", values)->required();
-    c->callback([] { edit("setting", "main", values); });
+    c->callback([] {
+        // The shell may have replaced ~ by the home folder, which can be another one where the engine is.
+        const char* home = std::getenv("HOME");
+        for (auto& value : values)
+            if (const size_t at = value.find('=') + 1;
+                home && *home && value.compare(at, strlen(home) + 1, home + std::string("/")) == 0)
+                value.replace(at, strlen(home), "~");
+        edit("setting", "main", values);
+    });
 }
 
 }  // namespace bt

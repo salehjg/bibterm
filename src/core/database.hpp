@@ -28,6 +28,9 @@ class Database {
     std::vector<json> find(const std::string& kind, const std::string& condition = "1",
                            const std::vector<std::string>& values = {});
 
+    // A setting of the user as text, or "" if it is not set.
+    std::string setting(const std::string& name);
+
     // Both add to the history. Use them inside a Transaction.
     json put(const std::string& kind, json record, const std::string& device);
     void remove(const std::string& kind, const std::string& id, const std::string& device);

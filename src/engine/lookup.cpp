@@ -149,6 +149,7 @@ namespace {
 
 constexpr int kBook = 50;         // pages
 constexpr size_t kTooShort = 12;  // a title of so few letters could be there by chance
+constexpr size_t kTooLong = 300;  // a paragraph; searching for it takes the services long and finds nothing
 
 // Fills in how well the record fits the document.
 void compare(Found& found, const Clues& clues) {
@@ -447,7 +448,8 @@ Identified Lookup::identify(const Clues& clues) {
             clues.titles.empty() ? std::vector{without_markup(clues.opening)} : clues.titles;
         // The largest text can also be the name of the journal, so try the next ones too.
         for (size_t i = 0; i < std::min<size_t>(titles.size(), 3) && !match; ++i) {
-            if (weight(fold(titles[i])) < kTooShort) continue;
+            const size_t letters = weight(fold(titles[i]));
+            if (letters < kTooShort || letters > kTooLong) continue;
             for (auto& record : search(titles[i])) consider(record, record["fields"]["doi"]);
             std::vector<Found> searched(found.begin() + static_cast<long>(with_id), found.end());
             match = best(searched,

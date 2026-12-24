@@ -136,6 +136,14 @@ std::string collection_id(const std::string& library, const std::string& path, b
     return engine().call("collection.find", {{"library", library}, {"path", path}, {"create", create}})["id"];
 }
 
+bool confirmed(const std::string& question) {
+    if (!isatty(0)) return false;
+    std::cerr << question << " [y/N] ";
+    std::string answer;
+    std::getline(std::cin, answer);
+    return answer == "y" || answer == "yes";
+}
+
 json uploaded(const std::string& file, const char* role) {
     return {{"hash", engine().upload(file)}, {"name", fs::path(file).filename().string()}, {"role", role}};
 }
