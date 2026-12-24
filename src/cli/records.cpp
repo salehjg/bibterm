@@ -8,14 +8,6 @@
 namespace bt {
 namespace {
 
-void print_collections(const json& all, const std::string& library, const std::string& parent, int depth) {
-    for (auto& c : all)
-        if (c["library"] == library && c.value("parent", "") == parent) {
-            std::cout << std::string(static_cast<size_t>(depth) * 2, ' ') << plain(c["name"]) << "\n";
-            print_collections(all, library, c["id"], depth + 1);
-        }
-}
-
 // Commands that every simple kind of record has: ls, set, rm and, if the ID is a name, add.
 CLI::App* record_commands(CLI::App& app, const std::string& command, const std::string& kind,
                           const std::string& what, const std::function<void(const json&)>& print) {
@@ -88,8 +80,11 @@ void add_record_commands(CLI::App& app) {
     group->add_option("--lib", library, "Library");
     group->fallthrough();
     group->add_subcommand("ls", "Show the tree")->callback([] {
-        const json all = engine().call("record.list", {{"kind", "collection"}});
-        if (readable(all)) print_collections(all, library_id(library), "", 0);
+        const json tree = engine().call("collection.tree", {{"library", library_id(library)}});
+        if (!readable(tree)) return;
+        for (auto& c : tree)
+            std::cout << std::string(c["depth"].get<size_t>() * 2, ' ') << plain(c["name"]) << "  "
+                      << c["count"] << "\n";
     });
     auto collection_command = [&](const char* command, const char* what) {
         auto* sub = group->add_subcommand(command, what);

@@ -139,6 +139,11 @@ has "$(bibterm annotations anonstudy)" "check this"
 refused bibterm add no-such-file.pdf
 has "$out" "neither a file nor"
 
+step "a value longer than any file name"
+bibterm add title="Long" citekey=long abstract="$(seq -s " and " 200)" > /dev/null
+has "$(bibterm show long)" "199 and 200"
+bibterm rm long --forever
+
 step "export BibTeX"
 bibterm bib 'waskom2021 OR muller99' -o export.bib
 grep -q '@inproceedings{muller99' export.bib || fail "entry is missing"

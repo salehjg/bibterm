@@ -30,7 +30,7 @@ target_precompile_headers(bibterm_core PRIVATE <nlohmann/json.hpp>)  # only to c
 
 add_library(bibterm_engine_lib STATIC
     src/engine/defaults.cpp src/engine/engine.cpp src/engine/files.cpp src/engine/import.cpp
-    src/engine/http.cpp src/engine/lookup.cpp src/engine/ai.cpp src/engine/assistant.cpp
+    src/engine/http.cpp src/engine/lookup.cpp src/engine/openalex.cpp src/engine/ai.cpp src/engine/assistant.cpp
     src/engine/backup.cpp src/engine/check.cpp src/engine/server.cpp)
 target_link_libraries(bibterm_engine_lib PUBLIC bibterm_core PRIVATE httplib)
 target_precompile_headers(bibterm_engine_lib REUSE_FROM bibterm_core)
@@ -41,7 +41,8 @@ add_executable(bibterm-pdf src/pdf/main.cpp)
 target_link_libraries(bibterm-pdf PRIVATE bibterm_options json mupdf)
 
 add_library(bibterm_client STATIC
-    src/client/client.cpp src/client/workspace.cpp src/client/backup.cpp
+    src/client/client.cpp src/client/workspace.cpp src/client/backup.cpp src/client/display.cpp
+    src/client/citations.cpp src/client/editing.cpp
     src/client/migrate.cpp src/client/zotero.cpp src/client/papis.cpp)
 target_link_libraries(bibterm_client PUBLIC bibterm_core PRIVATE fkyaml)
 
@@ -54,7 +55,12 @@ add_executable(bibterm
 target_link_libraries(bibterm PRIVATE bibterm_client cli11)
 target_precompile_headers(bibterm PRIVATE <CLI11.hpp> <nlohmann/json.hpp>)
 
-install(TARGETS bibterm RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client)
+add_library(bibterm_tui_lib STATIC src/tui/keys.cpp src/tui/list.cpp src/tui/app.cpp src/tui/places.cpp)
+target_link_libraries(bibterm_tui_lib PUBLIC bibterm_client ftxui::component)
+add_executable(bibterm-tui src/tui/main.cpp)
+target_link_libraries(bibterm-tui PRIVATE bibterm_tui_lib cli11)
+
+install(TARGETS bibterm bibterm-tui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT client)
 install(TARGETS bibterm-engine bibterm-pdf RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT engine)
 
 if(BIBTERM_TESTS)

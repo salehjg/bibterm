@@ -26,7 +26,11 @@ void Channel::send_frame(char kind, std::string_view data) {
     const auto size = static_cast<uint32_t>(data.size());
     std::string frame{kind, static_cast<char>(size >> 24), static_cast<char>(size >> 16),
                       static_cast<char>(size >> 8), static_cast<char>(size)};
-    write_all(out_, frame.append(data));
+    try {
+        write_all(out_, frame.append(data));
+    } catch (const Error&) {  // the other side is gone, and only then
+        throw Error("unreachable", "connection lost");
+    }
 }
 
 void Channel::send(const json& message) { send_frame('J', text(message)); }
@@ -48,7 +52,7 @@ bool Channel::read_exactly(char* data, size_t size) {
     for (size_t done = 0; done < size;) {
         const ssize_t n = read(in_, data + done, size - done);
         if (n < 0 && errno == EINTR) continue;
-        if (n < 0) fail_errno("connection lost");
+        if (n < 0) throw Error("unreachable", "connection lost");
         if (n == 0 && done == 0) return false;
         if (n == 0) throw Error("unreachable", "connection lost");
         done += static_cast<size_t>(n);

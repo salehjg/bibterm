@@ -62,6 +62,38 @@ the PDF. For scanned pages, switch on text recognition: `bibterm config set ocr=
 
 The text of your PDFs becomes searchable shortly after adding them.
 
+## Works that cite an item
+
+```
+bibterm citing ITEM                              # newest first; asks which ones to add
+bibterm citing ITEM sparse solver --to HPC/GPU   # with these words, and without what HPC/GPU has already
+bibterm references ITEM --sort=-cited            # what it cites
+```
+
+This asks openalex.org. A free key from openalex.org/settings/api-key, in the variable `OPENALEX_API_KEY`, allows more
+requests a day; it is not stored.
+
+## On the whole screen
+
+```
+bibterm-tui
+```
+
+Collections on the left, items on the right, their details below. The same keys work in every list:
+
+| Key | |
+|---|---|
+| `j` `k`, arrows, `g` `G`, `^D` `^U` | Move |
+| `l` or Enter, `h` | Go in, go back |
+| `/` | Search |
+| `Space`, `v` | Mark a line, mark all |
+| `a` | Add here: a DOI or file, or the marked works |
+| `c`, `C` | Works that cite this item, or that it cites |
+| `o` `n` `e` `t` | Open the file, write a note, edit the fields, change tags |
+| `p` `d` `u` | Put into a collection, remove, undo |
+| `:` | Any `bibterm` command, with `%` for the current item |
+| `?`, `q` | All keys, close |
+
 ## Reading, annotating and notes
 
 ```
@@ -123,7 +155,7 @@ bibterm add refs.bib --to HPC/GPU --tag imported
 bibterm add paper.pdf title="A title" author="Doe, Jane and Lee, Kim" date=2024 gpu-model=H100
 bibterm search sparse author:doe year:2020.. -tag:read
 bibterm search 'in:"My papers/GPU" (type:thesis OR has:note)'
-bibterm show | set | tag | attach | get | history | undo | rm  doe2024title
+bibterm show | set | edit | tag | attach | get | history | undo | rm  doe2024title
 bibterm bib in:HPC -o refs.bib       # or --csl for CSL-JSON
 bibterm text | annotations  doe2024title
 bibterm type add poster name=Poster extends=presentation fields=session,board

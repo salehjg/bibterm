@@ -1,0 +1,70 @@
+#pragma once
+// What all lists have in common: moving, marking, searching and drawing. A place in the program is such a
+// list and adds only what is special about it.
+
+#include <ftxui/dom/elements.hpp>
+#include <ftxui/screen/box.hpp>
+#include <map>
+#include <memory>
+
+#include "core/util.hpp"
+#include "tui/keys.hpp"
+
+namespace bt {
+
+// One line on the screen. (bt::text turns JSON into a string.)
+inline ftxui::Element words(const std::string& s) { return ftxui::text(s); }
+
+class App;
+
+struct Row {
+    std::string id, text;
+    std::string note = "";  // on the right
+    json data = nullptr;    // what the row stands for
+};
+
+class List : public std::enable_shared_from_this<List> {
+  public:
+    explicit List(App& app) : app_(app) {}
+    virtual ~List() = default;
+
+    virtual std::string title() const = 0;
+    virtual std::vector<Action> actions() const = 0;  // what is special here, for the line at the bottom
+    virtual void load() = 0;                          // the rows for query_; also after a change elsewhere
+    virtual void more() {}                            // the next rows, if they come in parts
+    virtual void rest() {}                            // all of them, to go to the end
+    virtual bool act(Action) { return false; }        // false if there is no such thing here
+    virtual void moved() {}                           // to another row
+    virtual bool search_while_typing() const { return true; }
+    virtual ftxui::Elements details() const { return {}; }
+
+    bool handle(Action action);
+    void search(const std::string& query);
+    const std::string& query() const { return query_; }
+    const std::vector<Row>& rows() const { return rows_; }
+    const Row* current() const { return cursor_ < rows_.size() ? &rows_[cursor_] : nullptr; }
+    std::vector<Row> chosen() const;  // the marked rows, or else the current one
+    size_t marked() const { return marked_.size(); }
+    ftxui::Element draw(bool active);
+    int details_from = 0;  // how far the details are scrolled
+
+  protected:
+    void show(std::vector<Row> rows, size_t total);   // the cursor stays on its row
+    void show_matching(const std::vector<Row>& all);  // for lists that are searched here
+    void unmark(const std::string& id) { marked_.erase(id); }
+    void move_to(size_t row);
+
+    App& app_;
+    std::vector<Row> rows_;
+    std::string query_;
+    size_t total_ = 0;
+
+  private:
+    size_t height() const { return static_cast<size_t>(std::max(box_.y_max - box_.y_min + 1, 1)); }
+
+    size_t cursor_ = 0, top_ = 0;
+    std::map<std::string, Row> marked_;  // also those that a search hides
+    ftxui::Box box_;
+};
+
+}  // namespace bt

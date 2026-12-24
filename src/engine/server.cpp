@@ -181,6 +181,7 @@ const std::map<std::string, Handler> kMethods{
      }},
     {"item.count", [](Request& r) { return r.engine.count(r.str("query", ""), r.str("by")); }},
     {"type.get", [](Request& r) { return r.engine.type(r.str("id")); }},
+    {"collection.tree", [](Request& r) { return r.engine.tree(r.str("library", "")); }},
     {"collection.find",
      [](Request& r) {
          return r.engine.collection(r.str("library", "main"), r.str("path"), r.params.value("create", false));
@@ -210,6 +211,7 @@ const std::map<std::string, Handler> kMethods{
      }},
     {"item.lookup", [](Request& r) { return r.engine.look_up(r.str("id")); }},
     {"item.accept", [](Request& r) { return r.engine.accept(r.str("id"), r.str("suggestion", "")); }},
+    {"item.citations", [](Request& r) { return r.engine.citations(r.str("id"), r.params); }},
     {"item.duplicates", [](Request& r) { return r.engine.duplicates(); }},
     {"work.status", [](Request& r) { return r.engine.work_status(); }},
     {"bibtex.import",

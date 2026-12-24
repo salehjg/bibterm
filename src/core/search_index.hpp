@@ -21,6 +21,9 @@ class SearchIndex : public Follower {
     // [{"value": ..., "count": n}] for tag, type, year, library, collection or field.
     json count(const Query& query, const std::string& by);
 
+    // Which items are in which collections, without those in the trash: {item, collection}.
+    std::vector<std::pair<std::string, std::string>> memberships();
+
     // What is still to do for the items, found out while indexing them. {"kind", "key", "name", "item"}:
     //   text    read the document with the hash `key`
     //   lookup  ask the services again

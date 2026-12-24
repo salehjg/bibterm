@@ -202,6 +202,17 @@ json SearchIndex::search(const Query& query, const std::string& sort, int limit,
     });
 }
 
+std::vector<std::pair<std::string, std::string>> SearchIndex::memberships() {
+    return healing([&] {
+        std::vector<std::pair<std::string, std::string>> out;
+        auto row = sql_->query(
+            "SELECT item.id, e.value FROM item, json_each(item.json, '$.collections') AS e "
+            "WHERE NOT item.trashed");
+        while (row.step()) out.emplace_back(row.str(0), row.str(1));
+        return out;
+    });
+}
+
 json SearchIndex::count(const Query& query, const std::string& by) {
     static const std::map<std::string, std::pair<std::string, std::string>> sources{
         // what to count: {table to join, expression}

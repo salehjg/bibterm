@@ -30,6 +30,8 @@ bibterm_fetch(httplib f80415b523826eba32ce12cbcea998e90b0af70074216335baa1b61c67
 bibterm_fetch(fkyaml bff5c74a025568a7561b131068056cac5061540d7712a24814c5b7c119e39e88
               https://raw.githubusercontent.com/fktn-k/fkYAML/v0.4.2/single_include/fkYAML/node.hpp
               DOWNLOAD_NO_EXTRACT ON)
+bibterm_fetch(ftxui 45819c1e54914783d4a1ca5633885035d74146778a1f74e1213cdb7b76340e71
+              https://github.com/ArthurSonzogni/FTXUI/archive/refs/tags/v6.1.9.tar.gz)
 bibterm_fetch(cacert e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12
               https://curl.se/ca/cacert-2026-12-03.pem DOWNLOAD_NO_EXTRACT ON)
 bibterm_fetch(mupdf 4052527c5064dc15033f8c2d842665afd409be520c9f52945ef703e5dec9d3ea
@@ -48,6 +50,10 @@ target_include_directories(cli11 SYSTEM INTERFACE ${cli11_SOURCE_DIR})
 
 add_library(fkyaml INTERFACE)
 target_include_directories(fkyaml SYSTEM INTERFACE ${fkyaml_SOURCE_DIR})
+
+set(FTXUI_QUIET ON CACHE BOOL "" FORCE)
+set(FTXUI_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
+add_subdirectory(${ftxui_SOURCE_DIR} ${ftxui_BINARY_DIR} EXCLUDE_FROM_ALL SYSTEM)
 
 set(ENABLE_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(ENABLE_TESTING OFF CACHE BOOL "" FORCE)

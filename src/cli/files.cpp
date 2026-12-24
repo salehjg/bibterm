@@ -1,12 +1,9 @@
 // Commands for the files of items: attaching, reading, editing on this machine, versions and conflicts.
 
-#include <sys/wait.h>
 #include <unistd.h>
 
-#include <csignal>
-
 #include "cli/common.hpp"
-#include "client/workspace.hpp"
+#include "client/editing.hpp"
 #include "core/versions.hpp"
 
 namespace bt {
@@ -15,14 +12,6 @@ namespace {
 std::string item, file_name, target, version_id, program, pick, merged;  // options
 bool only_path = false, keep_both = false, clean = false;
 Strings values;
-
-json need_file(const json& record, const std::string& name) {
-    const json file = find_file(record, name);
-    if (file.is_null())
-        throw Error("not_found",
-                    plain(record["citekey"]) + (name.empty() ? " has no files" : " has no file " + name));
-    return file;
-}
 
 // The version whose ID starts with `start`.
 json need_version(const json& file, const std::string& start) {
@@ -34,56 +23,6 @@ json need_version(const json& file, const std::string& start) {
         }
     if (found.is_null()) throw Error("not_found", plain(file["name"]) + " has no version " + start);
     return found;
-}
-
-// Runs a command line, which may contain options, with the file as its last argument.
-void run(const std::string& command, const fs::path& file) {
-    std::cout.flush();
-    const pid_t child = fork();
-    if (child == 0) {
-        std::signal(SIGPIPE, SIG_DFL);
-        execl("/bin/sh", "sh", "-c", (command + " \"$1\"").c_str(), "bibterm", file.c_str(), nullptr);
-        _exit(127);
-    }
-    int status = 0;
-    waitpid(child, &status, 0);
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        throw Error("failed", "this did not work: " + command);
-}
-
-std::string editor() {
-    for (auto name : {"VISUAL", "EDITOR"})
-        if (const char* value = std::getenv(name); value && *value) return value;
-    return "vi";
-}
-
-std::string label(const json& copy) { return plain(copy["citekey"]) + ": " + plain(copy["name"]); }
-
-bool has_conflict_marks(const std::string& text) {
-    return text.starts_with("<<<<<<< ") || text.find("\n<<<<<<< ") != text.npos;
-}
-
-void upload(Workspace& workspace, json copy) {
-    if (copy["base"].size() > 1 && has_conflict_marks(read_file(workspace.path(copy))))
-        throw Error("invalid",
-                    label(copy) + " still has <<<<<<< marks; run: bibterm resolve " + plain(copy["citekey"]));
-    const bool conflict = workspace.upload(engine(), copy);
-    std::cout << "Uploaded " << label(copy) << "\n";
-    if (conflict)
-        std::cout
-            << "  It was also changed somewhere else, and both versions are kept. See: bibterm versions "
-            << plain(copy["citekey"]) << "\n";
-}
-
-// After editing. Without a connection the copy just stays here.
-void upload_or_keep(Workspace& workspace, const json& copy) {
-    try {
-        upload(workspace, copy);
-    } catch (const Error& e) {
-        if (e.code != "unreachable") throw;
-        std::cerr << e.what()
-                  << "\nYour changes are kept on this machine. Upload them later with: bibterm sync\n";
-    }
 }
 
 // ---------- Commands ----------
@@ -99,83 +38,58 @@ void get_file() {
     std::cout << target << "\n";
 }
 
+const Connect kConnect = []() -> Client& { return engine(); };
+
+void remark(const Opened& opened) {
+    if (!opened.remark.empty()) std::cerr << opened.remark << "\n";
+}
+
+void close(Workspace& workspace, const json& copy) {
+    const Closed closed = close_copy(kConnect, workspace, copy);
+    (closed.waiting ? std::cerr : std::cout) << closed.message << "\n";
+}
+
 void open_file() {
     Workspace workspace;
-    json copy;
-    try {
-        const json record = item_record(item), file = need_file(record, file_name);
-        copy = workspace.open(engine(), record, file);
-        if (current_versions(file).size() > 1)
-            std::cerr << "This file has a conflict; this is the newest version. See: bibterm versions "
-                      << item << "\n";
-    } catch (const Error& e) {
-        copy = workspace.find(item, file_name);
-        if (e.code != "unreachable" || copy.is_null()) throw;
-        std::cerr << e.what() << "; this is the copy on this machine: " << label(copy) << "\n";
-    }
+    const Opened opened = open_copy(kConnect, workspace, item, file_name);
+    remark(opened);
     disconnect();  // reading may take hours
     if (only_path) {
-        std::cout << workspace.path(copy).string() << "\n";
+        std::cout << workspace.path(opened.copy).string() << "\n";
         return;
     }
-    run(program.empty() ? "xdg-open" : program, workspace.path(copy));
+    run(program.empty() ? "xdg-open" : program, workspace.path(opened.copy));
     std::cerr << "If you change it, upload the changes with: bibterm sync\n";
 }
 
 void edit_note() {
     Workspace workspace;
-    auto is_note = [](const json& file) {
-        return !file.is_null() && (file["role"] == "note" || !file_name.empty());
-    };
-    auto create = [&](const std::string& data, const json& record) {
-        return workspace.create(data, record, file_name.empty() ? "notes.md" : file_name, "note",
-                                file_name.empty());
-    };
-    json copy = workspace.find(item, file_name, "note");
-    if (!is_note(copy) || !copy["base"].empty()) {  // else it is a new note that could not be uploaded yet
-        try {
-            const json record = item_record(item), file = find_file(record, file_name, "note");
-            copy = is_note(file) ? workspace.open(engine(), record, file)
-                                 : create(engine().about()["data"], record);
-        } catch (const Error& e) {
-            if (e.code != "unreachable") throw;
-            // Without a name it must be certain which note is meant. A new one only needs a known item.
-            const bool found = is_note(copy);
-            if (copy.is_null() && !file_name.empty()) copy = workspace.find(item, "", "");
-            if (copy.is_null()) throw;
-            if (!found) copy = create(copy["data"], {{"id", copy["item"]}, {"citekey", copy["citekey"]}});
-            std::cerr << e.what() << "; working on the copy on this machine: " << label(copy) << "\n";
-        }
-    }
+    const Opened opened = open_note(kConnect, workspace, item, file_name);
+    remark(opened);
     disconnect();
-    run(editor(), workspace.path(copy));
-    if (workspace.changed(copy)) return upload_or_keep(workspace, copy);
-    std::cout << "Nothing was changed\n";
-    if (copy["base"].empty()) workspace.remove(copy);
+    run(editor(), workspace.path(opened.copy));
+    close(workspace, opened.copy);
 }
 
-int sync() {
+void edit_fields() {
+    const json record = item_record(item);
+    const fs::path folder = fs::temp_directory_path() / ("bibterm-" + new_id()), file = folder / "item.txt";
+    fs::create_directories(folder);
+    write_file(file, item_text(record));
+    disconnect();
+    run(editor(), file);
+    const json changes = changes_in_text(record, read_file(file));  // if this fails, the text stays there
+    if (!changes.empty())
+        print_item(
+            engine().call("record.edit", {{"kind", "item"}, {"id", record["id"]}, {"changes", changes}}));
+    fs::remove_all(folder);
+}
+
+void sync() {
     Workspace workspace;
-    int failed = 0;
-    for (auto& copy : workspace.copies()) {
-        const bool ours = copy["data"] == engine().about()["data"];
-        if (workspace.changed(copy)) {
-            if (!ours) {
-                std::cout << "Waiting for its own library: " << label(copy) << "\n";
-                continue;
-            }
-            try {
-                upload(workspace, copy);
-            } catch (const Error& e) {
-                if (e.code == "unreachable") throw;
-                std::cerr << e.what() << "\n  Your copy stays at " << workspace.path(copy).string() << "\n";
-                failed = 1;
-            }
-        } else if (clean) {
-            workspace.remove(copy);
-        }
-    }
-    return failed;
+    const Synced result = upload_all(engine(), workspace, clean);
+    for (auto& message : result.messages) std::cout << message << "\n";
+    if (!result.complete) throw Error("failed", "not everything could be uploaded");
 }
 
 void status() {
@@ -254,7 +168,8 @@ void merge_text(const json& record, const json& file) {
         workspace.replace(copy, merge["parents"], merge["text"]);
         if (merge["conflicts"] == 0) {
             std::cout << "Both changes fit together.\n";
-            return upload(workspace, copy);
+            std::cout << upload_copy(engine(), workspace, copy) << "\n";
+            return;
         }
         std::cout << "Both changed the same lines in " << merge["conflicts"]
                   << " places, marked with <<<<<<<.\n";
@@ -263,7 +178,7 @@ void merge_text(const json& record, const json& file) {
     run(editor(), workspace.path(copy));
     if (has_conflict_marks(read_file(workspace.path(copy))))
         throw Error("invalid", "there still are <<<<<<< marks; run this again to continue");
-    upload_or_keep(workspace, copy);
+    close(workspace, copy);
 }
 
 void resolve() {
@@ -313,7 +228,8 @@ void add_file_commands(CLI::App& app) {
     c->callback([] {
         json saved;
         for (auto& file : values)
-            saved = engine().call("file.add", {{"item", item}, {"file", uploaded(file, "attachment")}});
+            saved = engine().call("file.add",
+                                  {{"item", item}, {"file", upload_file(engine(), file, "attachment")}});
         if (readable(saved)) print_item(saved);
     });
     c = command("detach", "Remove a file from an item; undo brings it back", nullptr);
@@ -370,9 +286,8 @@ void add_file_commands(CLI::App& app) {
         ->callback(edit_note);
     c = app.add_subcommand("sync", "Upload the files you changed");
     c->add_flag("--clean", clean, "Also remove unchanged copies from this machine");
-    c->callback([] {
-        if (sync() != 0) throw Error("failed", "not everything could be uploaded");
-    });
+    c->callback(sync);
+    command("edit", "Change the fields of an item in your editor", nullptr)->callback(edit_fields);
     app.add_subcommand("status", "Show the connection, conflicts and changed files")->callback(status);
     command("versions", "List all versions of the files of an item", "File name; all files if left out")
         ->callback(list_versions);

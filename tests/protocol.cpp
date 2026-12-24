@@ -4,7 +4,7 @@
 #include <thread>
 
 #include "client/client.hpp"
-#include "fake_ai.hpp"
+#include "fake_server.hpp"
 #include "helpers.hpp"
 
 namespace {
@@ -143,17 +143,22 @@ TEST_CASE("a frontend can do everything through the protocol") {
     CHECK(gui.call("file.keep-both", {{"item", id}, {"file", note}})["files"].size() == 3);
     gui.call("file.edit", {{"item", id}, {"file", note}, {"name", "renamed.md"}});
 
+    CHECK(gui.call("collection.tree", {{"library", "main"}})[1]["count"] == 1);
+
     // Identifying and exchanging references.
     const json vague = gui.call("record.create", {{"kind", "item"}, {"record", {{"type", "book"}}}});
     CHECK(gui.call("item.lookup", {{"id", vague["id"]}})["status"] ==
           "unknown");  // so nothing goes to the internet
+    // Nor here. What this finds is tested in citations.cpp.
+    CHECK(code_of([&] { gui.call("item.citations", {{"id", vague["id"]}, {"direction", "cited"}}); }) ==
+          "not_found");
     CHECK_FALSE(gui.call("item.accept", {{"id", vague["id"]}, {"suggestion", ""}}).contains("lookup"));
     gui.call("bibtex.import", {{"text", "@book{key1, title={Read from BibTeX}}"}});
     CHECK(gui.call("bibtex.export", {{"query", "key:key1"}}).get<std::string>().starts_with("@book{key1,"));
     CHECK(gui.call("csl.export", {{"query", "key:key1"}}).size() == 1);
 
     // Questions. The answer appears while it is written.
-    FakeAi server;
+    FakeServer server;
     CHECK(gui.call("ai.status")["ai"].is_null());
     gui.call("record.edit",
              {{"kind", "setting"},

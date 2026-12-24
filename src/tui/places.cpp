@@ -1,0 +1,734 @@
+#include "tui/places.hpp"
+
+#include <algorithm>
+#include <ftxui/screen/string.hpp>
+
+#include "client/display.hpp"
+#include "client/editing.hpp"
+#include "core/versions.hpp"
+
+namespace bt {
+
+using namespace ftxui;
+
+constexpr size_t kPage = 200;  // items that are loaded at a time
+
+// ---------- Shared ----------
+
+static std::string expanded(const std::string& path) {
+    const char* home = std::getenv("HOME");
+    return path.starts_with("~/") && home ? home + path.substr(1) : path;
+}
+
+static std::string count_of(size_t n, const std::string& thing) {
+    return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
+}
+
+static Element line(const std::string& name, const std::string& value) {
+    return hbox({words(name + " ") | dim | size(WIDTH, GREATER_THAN, 14), paragraph(value) | flex});
+}
+
+static Row work_row(const json& work) {
+    const std::string id = work["id"], url = plain(work["record"]["fields"].value("url", json()));
+    std::string note = "cited by " + text(work["cited"]);
+    if (work.contains("item")) note = "in the library, " + note;
+    return {id.empty() ? url + plain(work["record"]["fields"].value("title", json())) : id,
+            headline(work["record"]), note, work};
+}
+
+void edit_each(App& app, const std::vector<Row>& items, const json& changes, const std::string& done) {
+    app.work("", [&app, items, changes, done](Client& client) -> Done {
+        for (auto& row : items)
+            client.call("record.edit", {{"kind", "item"}, {"id", row.data["id"]}, {"changes", changes}});
+        return [&app, done] {
+            app.say(done);
+            app.changed();
+        };
+    });
+}
+
+void open_file(App& app, const std::string& item, const std::string& file) {
+    app.say("Fetching the file …");
+    app.work("", [&app, item, file](Client& client) -> Done {
+        Workspace workspace;
+        const Opened opened = open_copy([&]() -> Client& { return client; }, workspace, item, file);
+        return [&app, opened, path = workspace.path(opened.copy).string()] {
+            app.show(path);
+            app.say(opened.remark.empty()
+                        ? "Opened " + label(opened.copy) + "; after changing it, press w to upload"
+                        : opened.remark);
+        };
+    });
+}
+
+void write_note(App& app, const std::string& item, const std::string& file) {
+    app.work("", [&app, item, file](Client& client) -> Done {
+        Workspace workspace;
+        const Opened opened = open_note([&]() -> Client& { return client; }, workspace, item, file);
+        const std::string path = workspace.path(opened.copy);
+        return [&app, opened, path] {
+            app.on_terminal([path] { run(editor(), path); });
+            app.work("", [&app, opened](Client& again) -> Done {
+                Workspace copies;
+                const Closed closed = close_copy([&]() -> Client& { return again; }, copies, opened.copy);
+                return [&app, closed] {
+                    app.say(closed.message);
+                    app.changed();
+                };
+            });
+        };
+    });
+}
+
+// The collections as rows. `depth` is for the ones at the top.
+static std::vector<Row> tree_rows(const json& tree, const std::string& library, size_t depth) {
+    std::vector<Row> rows;
+    for (auto& c : tree)
+        if (c["library"] == library)
+            rows.push_back({c["id"],
+                            std::string(2 * (depth + c["depth"].get<size_t>()), ' ') + plain(c["name"]),
+                            text(c["count"]), c});
+    return rows;
+}
+
+static json placed_in(const std::string& collection) {
+    return json::array({{{"path", "/collections"}, {"add", collection}}});
+}
+
+// ---------- Collections ----------
+
+std::vector<Action> Collections::actions() const {
+    return {Action::into, Action::add, Action::edit, Action::remove};
+}
+
+void Collections::load() {
+    app_.work("collections", [this](Client& client) -> Done {
+        const json libraries = client.call("record.list", {{"kind", "library"}}),
+                   tree = client.call("collection.tree"),
+                   saved = client.call("record.list", {{"kind", "search"}});
+        std::vector<Row> rows;
+        auto add = [&](const std::string& id, const std::string& name, const std::string& query,
+                       const std::string& library) {
+            rows.push_back({"place " + id, name, "", {{"query", query}, {"library", library}}});
+        };
+        for (auto& library : libraries) {
+            const std::string id = library["id"];
+            add(id, libraries.size() == 1 ? "All items" : plain(library["name"]), "lib:" + id, id);
+            for (auto& row : tree_rows(tree, id, 1)) rows.push_back(row);
+        }
+        add("unsure", "To identify", "is:unsure", "main");
+        add("conflict", "Conflicts", "is:conflict", "main");
+        add("trash", "Trash", "is:trashed", "main");
+        for (auto& search : saved)
+            add("@" + plain(search["id"]), "@" + plain(search["id"]), "@" + plain(search["id"]), "main");
+        return [this, rows] {
+            all_ = rows;
+            show_matching(all_);
+        };
+    });
+}
+
+void Collections::moved() {
+    const Row* row = current();
+    if (!row) return;
+    const json& data = row->data;
+    if (data.contains("query"))
+        app_.go_to({row->text, data["query"], data["library"]});
+    else
+        app_.go_to({data["path"], "in:" + row->id, data["library"], row->id});
+}
+
+bool Collections::act(Action action) {
+    const Place place = app_.place();
+    const auto job = [this](const std::string& method, const json& params) {
+        app_.work("", [this, method, params](Client& client) -> Done {
+            client.call(method, params);
+            return [this] { app_.changed(); };
+        });
+    };
+    switch (action) {
+        case Action::into:
+            app_.focus_items();
+            return true;
+        case Action::add:
+            app_.prompt("New collection: ", place.collection.empty() ? "" : place.name + "/",
+                        [job, place](const std::string& path) {
+                            if (!path.empty())
+                                job("collection.find",
+                                    {{"library", place.library}, {"path", path}, {"create", true}});
+                        });
+            return true;
+        case Action::edit: {
+            if (place.collection.empty()) return false;
+            const std::string name = current()->data["name"];
+            app_.prompt("New name: ", name, [job, place, name](const std::string& other) {
+                if (!other.empty() && other != name)
+                    job("record.edit", {{"kind", "collection"},
+                                        {"id", place.collection},
+                                        {"changes", {{{"path", "/name"}, {"old", name}, {"new", other}}}}});
+            });
+            return true;
+        }
+        case Action::remove:
+            if (place.collection.empty()) return false;
+            app_.ask(
+                "Remove the collection " + place.name + "? Its items stay in the library.",
+                [job, place] { job("record.remove", {{"kind", "collection"}, {"id", place.collection}}); });
+            return true;
+        default:
+            return false;
+    }
+}
+
+// ---------- Items ----------
+
+static const std::vector<std::pair<std::string, std::string>> kOrders{{"-added", "newest first"},
+                                                                      {"title", "by title"},
+                                                                      {"author", "by author"},
+                                                                      {"-date", "by year"},
+                                                                      {"-modified", "last changed first"}};
+
+std::string Items::order() const { return kOrders[sort_].second; }
+
+std::vector<Action> Items::actions() const {
+    return {Action::into, Action::open, Action::note, Action::add, Action::citing, Action::put, Action::tag};
+}
+
+void Items::restart() {
+    query_.clear();
+    rows_.clear();
+    load();
+}
+
+json Items::wanted() const {
+    const std::string place = app_.place().query;
+    return {{"query", place + (query_.empty() ? "" : " (" + query_ + ")")}, {"sort", kOrders[sort_].first}};
+}
+
+void Items::fetch(size_t from, size_t count, bool to_the_end) {
+    json request = wanted();
+    request["offset"] = from;
+    request["limit"] = count;
+    app_.work("items", [this, request, from, to_the_end](Client& client) -> Done {
+        const json found = client.call("item.search", request);
+        std::vector<Row> rows;
+        for (auto& item : found["items"]) {
+            const bool conflict = std::ranges::any_of(
+                item["files"], [](auto& file) { return current_versions(file).size() > 1; });
+            std::string note = item["citekey"];
+            if (!item["files"].empty()) note = std::to_string(item["files"].size()) + " files  " + note;
+            if (item.contains("lookup")) note = "? " + note;
+            if (conflict) note = "CONFLICT " + note;
+            rows.push_back({item["id"], headline(item), note, item});
+        }
+        return [this, request, from, to_the_end, rows, total = found["total"].get<size_t>()] {
+            const json now = wanted();
+            if (now["query"] != request["query"] || now["sort"] != request["sort"] || from > rows_.size())
+                return;  // the user is somewhere else already
+            std::vector<Row> all(rows_.begin(), rows_.begin() + static_cast<long>(from));
+            all.insert(all.end(), rows.begin(), rows.end());
+            show(all, total);
+            if (to_the_end) move_to(rows_.size());
+        };
+    });
+}
+
+void Items::load() { fetch(0, std::max(rows_.size(), kPage)); }
+void Items::more() { fetch(rows_.size(), kPage); }
+void Items::rest() { fetch(rows_.size(), total_ - rows_.size(), true); }
+
+Elements Items::details() const {
+    if (!current()) return {words("")};
+    const json& item = current()->data;
+    const json& fields = item["fields"];
+    Elements out{paragraph(plain(fields.value("title", json()))) | bold};
+    for (auto name : {"author", "date"})
+        if (fields.contains(name)) out.push_back(line(name, plain(fields[name])));
+    out.push_back(line("type", plain(item["type"])));
+    if (!item["tags"].empty()) out.push_back(line("tags", plain(item["tags"])) | color(Color::Green));
+    for (auto& file : item["files"]) out.push_back(line(plain(file["role"]), plain(file["name"])));
+    for (auto& [name, value] : fields.items())
+        if (name != "title" && name != "author" && name != "date" && name != "abstract")
+            out.push_back(line(name, plain(value)));
+    if (fields.contains("abstract")) out.push_back(line("abstract", plain(fields["abstract"])));
+    return out;
+}
+
+void Items::add(const std::string& typed) {
+    if (typed.empty()) return;
+    app_.say("Looking it up …");
+    const Place place = app_.place();
+    json defaults{{"library", place.library}, {"collections", json::array()}};
+    if (!place.collection.empty()) defaults["collections"].push_back(place.collection);
+    app_.work("", [this, source = expanded(typed), defaults](Client& client) -> Done {
+        std::string message;
+        std::error_code error;
+        const bool is_file = fs::exists(source, error);
+        if (is_file && fs::path(source).extension() == ".bib") {
+            const json result =
+                client.call("bibtex.import", {{"text", read_file(source)}, {"defaults", defaults}});
+            message = "Added " + count_of(result["added"].size(), "item");
+        } else {
+            const json from =
+                is_file ? json{{"file", upload_file(client, source, "main")}} : json{{"id", source}};
+            const json result = client.call("item.import", {{"source", from}, {"defaults", defaults}});
+            const std::string status = result["status"];
+            message = (status == "exists"                       ? "Already there: "
+                       : status == "attached"                   ? "The file now belongs to "
+                       : status == "found" || status == "added" ? "Added "
+                                                                : "Added, but press i to say what it is: ") +
+                      headline(result["item"]);
+        }
+        return [this, message] {
+            app_.say(message);
+            app_.changed();
+        };
+    });
+}
+
+void Items::edit(const json& item) {
+    app_.on_terminal([this, item] {
+        const fs::path folder = fs::temp_directory_path() / ("bibterm-" + new_id()),
+                       file = folder / "item.txt";
+        fs::create_directories(folder);
+        write_file(file, item_text(item));
+        run(editor(), file);
+        json changes;
+        try {
+            changes = changes_in_text(item, read_file(file));
+        } catch (const Error& e) {
+            throw Error(e.code, e.what() + std::string("; your text is in ") + file.string());
+        }
+        fs::remove_all(folder);
+        if (changes.empty()) return app_.say("Nothing was changed");
+        edit_each(app_, {{item["id"], "", "", item}}, changes, "Changed " + plain(item["citekey"]));
+    });
+}
+
+void Items::tag(const std::string& tags) {
+    json changes = json::array();
+    std::string word;
+    for (const char c : tags + ",") {
+        if (c != ',') {
+            word += c;
+            continue;
+        }
+        word.erase(0, word.find_first_not_of(' '));
+        while (word.ends_with(' ')) word.pop_back();
+        const bool remove = word.starts_with('-');
+        if (word.size() > remove)
+            changes.push_back({{"path", "/tags"}, {remove ? "remove" : "add", word.substr(remove)}});
+        word.clear();
+    }
+    if (!changes.empty())
+        edit_each(app_, chosen(), changes, "Changed the tags of " + count_of(chosen().size(), "item"));
+}
+
+void Items::remove() {
+    const auto items = chosen();
+    const std::string count = count_of(items.size(), "item");
+    const Place place = app_.place();
+    if (place.query == "is:trashed")
+        return app_.say("This is the trash; u brings back what was moved here last");
+    if (place.collection.empty())
+        app_.ask("Move " + count + " to the trash?", [this, items, count] {
+            edit_each(app_, items, json::array({{{"path", "/trashed"}, {"new", true}}}),
+                      "Moved " + count + " to the trash");
+        });
+    else
+        app_.ask("Take " + count + " out of " + place.name + "?", [this, items, count, place] {
+            edit_each(app_, items, json::array({{{"path", "/collections"}, {"remove", place.collection}}}),
+                      "Took " + count + " out of " + place.name);
+        });
+    // What is in a collection below stays there.
+}
+
+bool Items::act(Action action) {
+    if (action == Action::add) {
+        app_.prompt("Add a DOI, arXiv ID, ISBN or file: ", "",
+                    [this](const std::string& source) { add(source); });
+        return true;
+    }
+    if (action == Action::sort) {
+        sort_ = (sort_ + 1) % kOrders.size();
+        load();
+        return true;
+    }
+    if (!current()) return false;
+    const json item = current()->data;
+    switch (action) {
+        case Action::into:
+            app_.open(std::make_shared<Files>(app_, item));
+            return true;
+        case Action::open:
+            open_file(app_, item["id"], "");
+            return true;
+        case Action::note:
+            write_note(app_, item["id"], "");
+            return true;
+        case Action::edit:
+            edit(item);
+            return true;
+        case Action::remove:
+            remove();
+            return true;
+        case Action::put:
+            app_.open(std::make_shared<Chooser>(app_, chosen()));
+            return true;
+        case Action::citing:
+            app_.open(std::make_shared<Works>(app_, item, "citing"));
+            return true;
+        case Action::references:
+            app_.open(std::make_shared<Works>(app_, item, "cited"));
+            return true;
+        case Action::identify:
+            app_.open(std::make_shared<Suggestions>(app_, item));
+            return true;
+        case Action::tag:
+            app_.prompt("Tags, separated by commas; - in front removes: ", "",
+                        [this](const std::string& tags) { tag(tags); });
+            return true;
+        case Action::copy: {
+            std::string keys;
+            for (auto& row : chosen()) keys += (keys.empty() ? "" : ",") + plain(row.data["citekey"]);
+            app_.copy(keys);
+            app_.say("Copied " + keys);
+            return true;
+        }
+        case Action::undo:
+            app_.work("", [this, item](Client& client) -> Done {
+                client.call("record.undo", {{"kind", "item"}, {"id", item["id"]}});
+                return [this, item] {
+                    app_.say("Undid the last change to " + plain(item["citekey"]));
+                    app_.changed();
+                };
+            });
+            return true;
+        default:
+            return false;
+    }
+}
+
+// ---------- Files ----------
+
+std::vector<Action> Files::actions() const {
+    return {Action::open, Action::note, Action::add, Action::remove, Action::back};
+}
+
+void Files::load() {
+    app_.work("files",
+              [self = std::static_pointer_cast<Files>(shared_from_this()),
+               id = item_["id"]](Client& client) -> Done {
+                  const json item = client.call("record.get", {{"kind", "item"}, {"id", id}});
+                  return [self, item] {
+                      self->item_ = item;
+                      std::vector<Row> rows;
+                      for (auto& file : item["files"]) {
+                          const auto current = current_versions(file);
+                          rows.push_back({file["id"], plain(file["name"]),
+                                          (current.size() > 1 ? "CONFLICT  " : "") + plain(file["role"]) +
+                                              "  " + size_text(current.back()) + "  " +
+                                              plain(current.back()["time"]).substr(0, 10),
+                                          file});
+                      }
+                      self->show_matching(rows);
+                  };
+              });
+}
+
+Elements Files::details() const {
+    if (!current()) return {};
+    Elements out{words(current()->text) | bold};
+    const json& versions = current()->data["versions"];
+    for (auto version = versions.rbegin(); version != versions.rend(); ++version)
+        out.push_back(words(plain((*version)["time"]) + "  " + plain((*version)["device"]) + "  " +
+                            size_text(*version)));
+    return out;
+}
+
+bool Files::act(Action action) {
+    const std::string item = item_["id"];
+    const auto self = std::static_pointer_cast<Files>(shared_from_this());
+    if (action == Action::add) {
+        app_.prompt("Attach the file: ", "", [self, item](const std::string& path) {
+            if (path.empty()) return;
+            self->app_.work("", [self, item, path = expanded(path)](Client& client) -> Done {
+                client.call("file.add", {{"item", item}, {"file", upload_file(client, path, "attachment")}});
+                return [self] {
+                    self->load();
+                    self->app_.changed();
+                };
+            });
+        });
+        return true;
+    }
+    if (action == Action::note && (!current() || current()->data["role"] != "note")) {
+        write_note(app_, item, "");
+        return true;
+    }
+    if (!current()) return false;
+    const json file = current()->data;
+    switch (action) {
+        case Action::into:
+        case Action::open:
+        case Action::note:
+            if (file["role"] == "note")
+                write_note(app_, item, file["name"]);
+            else
+                open_file(app_, item, file["name"]);
+            return true;
+        case Action::remove:
+            app_.ask("Remove " + plain(file["name"]) + " from the item?", [self, item, file] {
+                self->app_.work("", [self, item, file](Client& client) -> Done {
+                    client.call("file.edit", {{"item", item}, {"file", file["id"]}, {"remove", true}});
+                    return [self] {
+                        self->load();
+                        self->app_.changed();
+                    };
+                });
+            });
+            return true;
+        default:
+            return false;
+    }
+}
+
+// ---------- Works ----------
+
+Works::Works(App& app, const json& item, const std::string& direction)
+    : List(app), item_(item), direction_(direction), place_(app.place()) {
+    place_.library = item["library"];
+}
+
+std::string Works::title() const {
+    return (direction_ == "citing" ? "Works that cite " : "Works cited by ") +
+           item_["citekey"].get<std::string>() + ", " + (most_cited_ ? "most cited" : "newest") + " first" +
+           (left_out_ ? ", " + std::to_string(left_out_) + " here already" : "") + (loading_ ? " …" : "");
+}
+
+std::vector<Action> Works::actions() const {
+    return {Action::add, Action::open, Action::copy, Action::sort, Action::back};
+}
+
+void Works::load() {
+    json wanted{{"id", item_["id"]},
+                {"direction", direction_},
+                {"query", query_},
+                {"sort", most_cited_ ? "-cited" : "-date"}};
+    if (!place_.collection.empty()) wanted["collection"] = place_.collection;
+    pages_ = std::make_shared<Citations>(wanted);
+    loading_ = false;
+    left_out_ = 0;
+    show({}, 0);
+    more();
+}
+
+void Works::more() {
+    if (loading_ || !pages_->more()) return;
+    loading_ = true;
+    app_.work(
+        "",
+        [self = std::static_pointer_cast<Works>(shared_from_this()), pages = pages_](Client& client) -> Done {
+            std::vector<Row> rows;
+            std::string problem;
+            try {
+                while (rows.empty() && pages->more())
+                    for (auto& work : pages->next(client)) rows.push_back(work_row(work));
+            } catch (const Error& e) {
+                if (e.code == "unreachable") throw;
+                problem = e.what();
+            }
+            return [self, pages, rows, problem] {
+                if (pages != self->pages_) return;  // another search has begun
+                self->loading_ = false;
+                self->left_out_ = pages->left_out;
+                if (!problem.empty()) return self->app_.say(problem, true);
+                std::vector<Row> all = self->rows_;
+                all.insert(all.end(), rows.begin(), rows.end());
+                self->show(
+                    all, pages->more() ? pages->total - std::min(pages->total, pages->left_out) : all.size());
+            };
+        });
+}
+
+Elements Works::details() const {
+    if (!current()) return {};
+    const json& work = current()->data;
+    const json& fields = work["record"]["fields"];
+    Elements out{paragraph(plain(fields.value("title", json()))) | bold};
+    for (auto name : {"author", "date"})
+        if (fields.contains(name)) out.push_back(line(name, plain(fields[name])));
+    out.push_back(line("", work_details(work)));
+    if (fields.contains("abstract")) out.push_back(line("abstract", plain(fields["abstract"])));
+    return out;
+}
+
+// One after the other, so that those which are done disappear from the list.
+void Works::add() {
+    const auto works = chosen();
+    const auto self = std::static_pointer_cast<Works>(shared_from_this());
+    json collections = json::array();
+    if (!place_.collection.empty()) collections.push_back(place_.collection);
+    app_.say("Adding " + std::to_string(works.size()) + " …");
+    for (size_t i = 0; i < works.size(); ++i)
+        app_.work("",
+                  [self, collections, row = works[i], number = i + 1,
+                   count = works.size()](Client& client) -> Done {
+                      add_work(client, row.data, self->place_.library, collections);
+                      return [self, row, number, count] {
+                          self->unmark(row.id);
+                          std::vector<Row> rest = self->rows_;
+                          std::erase_if(rest, [&](auto& r) { return r.id == row.id; });
+                          self->show(rest, self->total_ - 1);
+                          self->app_.say("Added " + std::to_string(number) + " of " + std::to_string(count) +
+                                         " to " + self->place_.name);
+                          if (number == count) self->app_.changed();
+                      };
+                  });
+}
+
+bool Works::act(Action action) {
+    if (action == Action::sort) {
+        most_cited_ = !most_cited_;
+        load();
+        return true;
+    }
+    if (!current() && loading_) {
+        app_.say("Still loading …");
+        return true;
+    }
+    if (!current()) return false;
+    const json work = current()->data;
+    const std::string id = work["id"], url = plain(work["record"]["fields"].value("url", json()));
+    switch (action) {
+        case Action::add:
+            add();
+            return true;
+        case Action::into:
+        case Action::open:
+            app_.show(id.empty() ? url : "https://doi.org/" + id);
+            app_.say("Opened its web page");
+            return true;
+        case Action::copy: {
+            std::string ids;
+            for (auto& row : chosen()) ids += (ids.empty() ? "" : " ") + row.id;
+            app_.copy(ids);
+            app_.say("Copied " + ids);
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+// ---------- Choosing a collection ----------
+
+std::vector<Action> Chooser::actions() const { return {Action::into, Action::add, Action::back}; }
+
+void Chooser::load() {
+    app_.work("chooser",
+              [self = std::static_pointer_cast<Chooser>(shared_from_this()),
+               library = app_.place().library](Client& client) -> Done {
+                  const auto rows =
+                      tree_rows(client.call("collection.tree", {{"library", library}}), library, 0);
+                  return [self, rows] { self->show_matching(rows); };
+              });
+}
+
+bool Chooser::act(Action action) {
+    const auto self = std::static_pointer_cast<Chooser>(shared_from_this());
+    if (action == Action::add) {
+        app_.prompt("New collection: ", current() ? plain(current()->data["path"]) + "/" : "",
+                    [self, library = app_.place().library](const std::string& path) {
+                        if (path.empty()) return;
+                        self->app_.work("", [self, library, path](Client& client) -> Done {
+                            client.call("collection.find",
+                                        {{"library", library}, {"path", path}, {"create", true}});
+                            return [self] { self->load(); };
+                        });
+                    });
+        return true;
+    }
+    if ((action != Action::into && action != Action::put) || !current()) return false;
+    edit_each(app_, items_, placed_in(current()->id),
+              "Put " + count_of(items_.size(), "item") + " into " + plain(current()->data["path"]));
+    app_.close();
+    return true;
+}
+
+// ---------- Identifying ----------
+
+std::vector<Action> Suggestions::actions() const {
+    return {Action::into, Action::add, Action::remove, Action::back};
+}
+
+void Suggestions::show_found() {
+    std::vector<Row> rows;
+    for (auto& s : item_.value("lookup", json::object()).value("suggestions", json::array()))
+        rows.push_back({s["id"], headline({{"fields", s}}), plain(s["id"]), s});
+    show_matching(rows);
+}
+
+void Suggestions::load() {
+    if (item_.contains("lookup") && item_["lookup"]["status"] == "unsure") return show_found();
+    app_.say("Asking the services …");
+    app_.work("",
+              [self = std::static_pointer_cast<Suggestions>(shared_from_this()),
+               id = item_["id"]](Client& client) -> Done {
+                  const json result = client.call("item.lookup", {{"id", id}});
+                  return [self, result] {
+                      self->item_ = result["item"];
+                      if (result["status"] == "found") {
+                          self->app_.close();
+                          self->app_.say("This is " + headline(self->item_));
+                      } else {
+                          self->app_.say(
+                              "Not certain. Take one with Enter, type its DOI with a, or say with d that it "
+                              "is none");
+                          self->show_found();
+                      }
+                      self->app_.changed();
+                  };
+              });
+}
+
+void Suggestions::accept(const std::string& id) {
+    app_.work("", [this, item = item_["id"], id](Client& client) -> Done {
+        const json saved = client.call("item.accept", {{"id", item}, {"suggestion", id}});
+        return [&app = app_, saved] {
+            app.say("Saved " + headline(saved));
+            app.changed();
+        };
+    });
+    app_.close();
+}
+
+bool Suggestions::act(Action action) {
+    if (action == Action::add) {
+        const auto self = std::static_pointer_cast<Suggestions>(shared_from_this());
+        app_.prompt("Its DOI, arXiv ID or ISBN: ", "", [self](const std::string& id) {
+            if (!id.empty()) self->accept(id);
+        });
+    } else if (action == Action::remove) {
+        accept("");
+    } else if (action == Action::into && current()) {
+        accept(current()->id);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// ---------- Help ----------
+
+void Help::load() {
+    std::vector<Row> rows;
+    for (auto& b : bindings()) {
+        std::string keys = b.keys;
+        for (int width = string_width(keys); width < 12; ++width) keys += ' ';
+        rows.push_back({b.label, keys + "  " + b.help});
+    }
+    show_matching(rows);
+}
+
+}  // namespace bt

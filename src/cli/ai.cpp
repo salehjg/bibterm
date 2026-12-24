@@ -83,7 +83,7 @@ void summarize(const std::string& ref, bool save) {
     const fs::path folder = fs::temp_directory_path() / ("bibterm-" + new_id()), file = folder / "summary.md";
     fs::create_directories(folder);
     std::ofstream(file) << "Summary by a language model\n\n" << summary << "\n";
-    const json note = uploaded(file, "note");
+    const json note = upload_file(engine(), file, "note");
     fs::remove_all(folder);
     engine().call("file.add", {{"item", item["id"]}, {"file", note}});
 }

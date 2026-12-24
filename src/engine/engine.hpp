@@ -39,6 +39,9 @@ class Engine {
     json count(const std::string& query, const std::string& by);
     // Finds a collection by its path, such as "HPC/GPU", and creates what is missing if asked to.
     json collection(const std::string& library, const std::string& path, bool create);
+    // All collections in the order of a tree: records with "path", "depth" and "count", the number of items
+    // in them and below. `library` can be empty.
+    json tree(const std::string& library);
     json type(const std::string& id);  // with everything it inherits
 
     // Files (files.cpp). `file` is {"hash", "name", "role"}, and optionally an "id" chosen by the client.
@@ -54,11 +57,11 @@ class Engine {
     json keep_both(const std::string& ref, const std::string& id);
     json merge_file(const std::string& ref, const std::string& id);
 
-    // Adding and identifying (import.cpp). `source` is {"file": {"hash", "name", "role"}} or {"id": a DOI,
-    // arXiv ID or ISBN}. Returns {"status", "item"}; the status is one of
+    // Adding and identifying (import.cpp). `source` is {"file": {"hash", "name", "role"}}, {"id": a DOI,
+    // arXiv ID or ISBN} or a work from `citations`. Returns {"status", "item"}; the status is one of
     //   found     identified, and added
     //   attached  the item was there already and had no main file; it has now
-    //   exists    already there, nothing was added. `again` adds it anyway.
+    //   exists    already there; it only gets the collections and tags. `again` adds it anyway.
     //   unsure    added with suggestions, see item.lookup
     //   unknown   added, but nothing similar was found
     //   retry     added, but a service did not answer; it is tried again later
@@ -67,6 +70,10 @@ class Engine {
     json look_up(const std::string& ref);                        // tries again, for any item
     json accept(const std::string& ref, const std::string& id);  // the right DOI or ISBN; empty: none of them
     json duplicates();                                           // [{"reason", "items"}]
+    // Works that cite an item, or that it cites; see OpenAlex::citations. What is in the "collection"
+    // already, or without one in the library, is left out. A work that is elsewhere in the library has an
+    // "item".
+    json citations(const std::string& ref, const json& wanted);
 
     // Reading documents and trying lookups again can wait. This does it, unless another process already is.
     bool work(int limit = 1'000'000);
@@ -142,7 +149,8 @@ class Engine {
     json pages_of(const json& item, const TextSource& source);
     std::string excerpt(const json& item);
     void prepare(const json& item, const std::string& key);  // for questions
-    std::optional<json> same_work(const json& record);
+    std::function<std::optional<json>(const json&)> known_works(const std::string& library);
+    json placed(const json& item, const json& defaults);
     json apply(const std::string& ref, const json& record, bool replace);
     void catch_up();
 

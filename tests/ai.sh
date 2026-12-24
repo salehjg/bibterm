@@ -32,10 +32,10 @@ has "$(bibterm ai status)" "Language model: not set up"
 step "the key stays in its file"
 mkdir keys
 echo "my-secret" > keys/ai
-fake_ai my-secret > address &
+fake_server my-secret > address &
 helpers=$!
 for i in $(seq 50); do [ -s address ] && break; sleep 0.1; done
-url=$(cat address)
+url=$(head -1 address)
 refused bibterm config set ai_key_file=/etc/key
 bibterm config set ai_url="$url" ai_model=fake "ai_key_file=$HOME/keys/ai" \
     embedding_url="$url" embedding_model=fake 'embedding_key_file=~/keys/ai'

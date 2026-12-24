@@ -1,0 +1,85 @@
+#pragma once
+// The full-screen frontend: collections on the left, a list on the right with details below, and one line for
+// messages and input. It knows nothing about terminals and threads; main.cpp has these, and tests replace
+// them.
+
+#include <ftxui/component/component_base.hpp>
+
+#include "client/client.hpp"
+#include "tui/list.hpp"
+
+namespace bt {
+
+using Done = std::function<void()>;        // runs in the interface
+using Job = std::function<Done(Client&)>;  // runs beside it, because the engine may take a while
+
+struct Outside {
+    // A job with a tag replaces a waiting one with the same tag.
+    std::function<void(const std::string& tag, Job)> work;
+    std::function<void(Done)> on_terminal;         // for programs that need the terminal, such as an editor
+    std::function<void(const std::string&)> copy;  // to the clipboard
+    std::function<void(const std::string&)> show;  // a file or web page, in its usual program
+    std::function<void()> quit;
+    std::function<bool()> busy = [] { return false; };
+};
+
+// What the list of items shows.
+struct Place {
+    std::string name, query, library = "main", collection = "";  // `collection` is an ID, or empty
+};
+
+class Collections;
+class Items;
+
+class App {
+  public:
+    App(Outside outside, std::string engine_name, std::string command);
+
+    bool event(const ftxui::Event& event);
+    ftxui::Element draw(int width, int height);
+
+    // Runs a job and returns what to do after it. An error becomes a message. A lost connection is opened
+    // again for the next job.
+    Done perform(std::unique_ptr<Client>& client, const json& connection, const Job& job);
+
+    void work(const std::string& tag, Job job) { outside_.work(tag, std::move(job)); }
+    void on_terminal(Done action);
+    void copy(const std::string& text) { outside_.copy(text); }
+    void show(const std::string& what) { outside_.show(what); }
+    void say(const std::string& message, bool problem = false);
+    void ask(const std::string& question, Done yes);
+    void prompt(const std::string& label, const std::string& text,
+                std::function<void(const std::string&)> enter,
+                std::function<void(const std::string&)> typing = nullptr);
+
+    void go_to(const Place& place);  // the list of items shows it
+    const Place& place() const { return place_; }
+    void focus_items() { on_the_left_ = false; }
+    void open(std::shared_ptr<List> list);  // on top of the others
+    void close();                           // back to the one below
+    void changed();                         // something in the data is different now
+    List& list();                           // where the keys go
+    void show_waiting(size_t files) { waiting_ = files; }
+
+  private:
+    bool act(Action action);
+    void run_command(const std::string& command);
+    ftxui::Element hints(int width);
+
+    Outside outside_;
+    std::string engine_name_, command_;
+    std::shared_ptr<Collections> collections_;
+    std::shared_ptr<Items> items_;
+    std::vector<std::shared_ptr<List>> opened_;        // on top of the items
+    bool on_the_left_ = true, from_the_left_ = false;  // where the keys go, and went before a list was opened
+    Place place_;
+    size_t waiting_ = 0;  // edited files that are not uploaded
+
+    std::string message_, label_, typed_;
+    bool problem_ = false;
+    ftxui::Component input_;  // while something is typed
+    Done cancel_;             // for Esc in the meantime
+    Done yes_;                // while a question waits for its answer
+};
+
+}  // namespace bt

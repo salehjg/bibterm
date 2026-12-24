@@ -7,6 +7,7 @@
 #include "core/fold.hpp"
 #include "core/versions.hpp"
 #include "engine/engine.hpp"
+#include "engine/openalex.hpp"
 
 namespace bt {
 
@@ -108,18 +109,23 @@ static std::vector<std::string> marks(const json& item) {
     if (const std::string arxiv = lower(field("eprint")); !arxiv.empty()) out.push_back("eprint " + arxiv);
     if (const std::string isbn = fold(field("isbn")); !isbn.empty() && item.value("type", "") == "book")
         out.push_back("isbn " + isbn);
-    if (const std::string title = fold(field("title")); weight(title) >= 20)
-        out.push_back("title " + title + " " + field("date").substr(0, 4));
+    const std::string title = fold(field("title")), url = field("url");
+    if (weight(title) >= 20) out.push_back("title " + title + " " + field("date").substr(0, 4));
+    if (!url.empty() && !title.empty()) out.push_back("url " + url + " " + title);
     return out;
 }
 
-std::optional<json> Engine::same_work(const json& record) {
-    const auto wanted = marks(record);
+// Tells whether a library has a work already.
+std::function<std::optional<json>(const json&)> Engine::known_works(const std::string& library) {
+    std::map<std::string, json> known;
     for (auto& item : db_.find("item"))
-        if (!item.value("trashed", false))
-            for (auto& mark : marks(item))
-                if (std::find(wanted.begin(), wanted.end(), mark) != wanted.end()) return item;
-    return std::nullopt;
+        if (!item.value("trashed", false) && item["library"] == library)
+            for (auto& mark : marks(item)) known.emplace(mark, item);
+    return [known](const json& record) -> std::optional<json> {
+        for (auto& mark : marks(record))
+            if (const auto found = known.find(mark); found != known.end()) return found->second;
+        return std::nullopt;
+    };
 }
 
 json Engine::duplicates() {
@@ -136,6 +142,36 @@ json Engine::duplicates() {
         if (!seen.emplace(ids, true).second) continue;  // the same items share a DOI and a title
         out.push_back({{"reason", mark.substr(0, mark.find(' '))}, {"items", items}});
     }
+    return out;
+}
+
+// ---------- Citations ----------
+
+json Engine::citations(const std::string& ref, const json& wanted) {
+    const json item = get("item", ref);
+    std::string library = item["library"], collection = wanted.value("collection", "");
+    std::vector<std::string> here;
+    if (!collection.empty()) {
+        library = get("collection", collection)["library"];
+        here = with_children(collection);
+    }
+    OpenAlex service(fetch, wanted.value("key", ""), db_.setting("openalex_url"));
+    json out = service.citations(service.find(item), wanted);
+    const auto known = known_works(library);
+    json works = json::array();
+    for (auto& work : out["works"]) {
+        if (const auto same = known(work["record"])) {
+            const json& places = (*same)["collections"];
+            if (collection.empty() || std::ranges::any_of(here, [&](auto& id) {
+                    return std::find(places.begin(), places.end(), id) != places.end();
+                }))
+                continue;
+            work["item"] = {{"id", (*same)["id"]}, {"citekey", (*same)["citekey"]}};
+        }
+        works.push_back(work);
+    }
+    out["left_out"] = out["works"].size() - works.size();
+    out["works"] = works;
     return out;
 }
 
@@ -158,7 +194,17 @@ static json suggestion_list(const Identified& found) {
     return out;
 }
 
+// It was here already, but still goes where the user wants it.
+json Engine::placed(const json& item, const json& defaults) {
+    json changes = json::array();
+    for (std::string list : {"collections", "tags"})
+        for (auto& entry : defaults.value(list, json::array()))
+            changes.push_back({{"path", "/" + list}, {"add", entry}});
+    return changes.empty() ? item : edit("item", item["id"], changes);
+}
+
 json Engine::import_item(const json& source, const json& defaults, bool again) {
+    const std::string library = defaults.value("library", "main");
     json item = defaults, attached = json::array();
     const json given = defaults.value("fields", json::object());  // what the user typed always wins
     Identified found;
@@ -169,27 +215,43 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
         if (!files_.has(hash)) throw Error("not_found", "upload the content first");
         if (!again)
             for (auto& other : db_.find("item", "json LIKE ?", {"%\"hash\":\"" + hash + "\"%"}))
-                if (!other.value("trashed", false)) return {{"status", "exists"}, {"item", other}};
+                if (!other.value("trashed", false) && other["library"] == library)
+                    return {{"status", "exists"}, {"item", placed(other, defaults)}};
         attached.push_back(file);
         title = fs::path(name).stem();
         found = identify(hash, name, title, fetch);
     } else {
-        const std::string text = source.at("id");
+        const std::string text = source.value("id", "");
+        const json offered = source.value("record", json());  // from a list of citations
         const auto id = Lookup::recognize(text);
-        if (!id) throw Error("invalid", "this is neither a file nor a DOI, arXiv ID or ISBN: " + text);
-        found.match = Lookup(fetch).by_id(*id);
+        if (!id && offered.is_null())
+            throw Error("invalid", "this is neither a file nor a DOI, arXiv ID or ISBN: " + text);
+        if (!offered.is_null()) {
+            found.match = Found{{{"type", offered.at("type")}, {"fields", offered.at("fields")}}, text};
+            if (const auto same = again ? std::nullopt : known_works(library)(offered))
+                return {{"status", "exists"}, {"item", placed(*same, defaults)}};
+        }
+        if (id) try {
+                found.match = Lookup(fetch).by_id(*id);
+                for (auto name : {"abstract", "eprint", "archiveprefix"})
+                    if (offered.is_object() && offered["fields"].contains(name))
+                        found.match->record["fields"].emplace(name, offered["fields"][name]);
+            } catch (const Error&) {
+                if (offered.is_null()) throw;  // else what is known has to do
+            }
     }
     if (found.match) {
         item["fields"] = combined(found.match->record["fields"], given);
         if (!item.contains("type")) item["type"] = found.match->record["type"];
-        const auto same = again ? std::nullopt : same_work(item);
+        const auto same = again ? std::nullopt : known_works(library)(item);
         if (same) {
             // Typical after importing a .bib file: the item is there and waits for its PDF.
             const bool wants_file = !attached.empty() && std::ranges::none_of((*same)["files"], [](auto& f) {
                 return f["role"] == "main";
             });
-            if (!wants_file) return {{"status", "exists"}, {"item", *same}};
-            return {{"status", "attached"}, {"item", add_file((*same)["id"], attached[0])}};
+            if (!wants_file) return {{"status", "exists"}, {"item", placed(*same, defaults)}};
+            add_file((*same)["id"], attached[0]);
+            return {{"status", "attached"}, {"item", placed(get("item", (*same)["id"]), defaults)}};
         }
         return {{"status", "found"}, {"item", create("item", item, attached)}};
     }

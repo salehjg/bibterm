@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 
+#include "client/editing.hpp"
 #include "core/bibtex.hpp"
 #include "core/versions.hpp"
 #include "engine/engine.hpp"
@@ -1058,4 +1059,36 @@ TEST_CASE("names of files are safe on any system") {
     const std::string cut = safe_name(longest + ".pdf");
     CHECK(cut.size() == 200);
     CHECK(cut.ends_with("ü.pdf"));
+}
+
+TEST_CASE("an item can be edited as text") {
+    const json item{{"type", "book"},
+                    {"citekey", "k"},
+                    {"tags", {"a", "b c"}},
+                    {"fields",
+                     {{"title", "One: two"},
+                      {"author", {"Doe, Jane", "{Some Group}"}},
+                      {"abstract", "First.\n\nThird."},
+                      {"rating", 5},
+                      {"links", {"https://a.b", "https://c.d"}}}}};
+    const std::string text = item_text(item);
+    CHECK(text.find("author: Doe, Jane and {Some Group}\n") != text.npos);
+    CHECK(changes_in_text(item, text).empty());
+    auto changed = [&](const std::string& from, const std::string& to) {
+        std::string edited = text;
+        edited.replace(edited.find(from), from.size(), to);
+        const json changes = changes_in_text(item, edited);
+        REQUIRE(changes.size() == 1);
+        return changes[0];
+    };
+    CHECK(changed("One: two", "Three") ==
+          json{{"path", "/fields/title"}, {"old", "One: two"}, {"new", "Three"}});
+    CHECK(changed("a, b c", "b c, d")["new"] == json{"b c", "d"});
+    CHECK(changed("Doe, Jane and ", "Roe, Jo and Doe, Jane and ")["new"].size() == 3);
+    CHECK(changed("Third.", "Third.\n  Fourth.")["new"] == "First.\n\nThird.\nFourth.");
+    CHECK(changed("rating: 5\n", "")["new"].is_null());
+    CHECK(changed(", https://c.d", "")["new"] == json::array({"https://a.b"}));
+    CHECK(changed("date: \n", "date: 2020\n")["new"] == "2020");
+    CHECK(changed("citekey: k", "citekey: other")["path"] == "/citekey");
+    CHECK(code_of([&] { changes_in_text(item, "no colon"); }) == "invalid");
 }

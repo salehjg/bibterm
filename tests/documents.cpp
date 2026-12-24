@@ -374,7 +374,7 @@ TEST_CASE("a language model may find the title, but the rules decide") {
         searched.push_back(url.substr(query));
         // Unlike the other services here, this one finds only what is searched for.
         return url.find("emarkable") != url.npos ? all(url, headers)
-                                                  : Response{200, R"({"message": {"items": []}})"};
+                                                 : Response{200, R"({"message": {"items": []}})"};
     };
     std::string said = "The title is {\"title\": \"A Remarkable Method for Testing Programs\"}.";
     e.post = [&](const std::string&, const Headers&, const std::string&, const Receiver&) -> Response {

@@ -2,9 +2,9 @@
 
 Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
 
-**Status: M1 to M7 are done**, which is everything planned before a graphical interface. bibterm reads and identifies
-PDFs, works on one machine, over ssh and offline, has backup, restore and repair, answers questions from your library
-with a local LLM, and takes over libraries from Zotero and Papis.
+**Status: M1 to M8 are done.** bibterm reads and identifies PDFs, works on one machine, over ssh and offline, has backup,
+restore and repair, answers questions from your library with a local LLM, takes over libraries from Zotero and Papis,
+finds the works that cite an item, and has a full-screen frontend beside the commands.
 
 ## Milestones
 
@@ -18,13 +18,36 @@ with a local LLM, and takes over libraries from Zotero and Papis.
 | M5 | Backup, restore, check, prune | Done |
 | M6 | Search by meaning, questions, summaries, tags | Done |
 | M7 | Migration from Zotero and Papis | Done |
-| M8 | GUI | Not started, planned separately. The protocol is ready for it |
+| M8 | Full-screen frontend in the terminal; works that cite an item | Done |
 
-## Ready for a graphical interface: what was checked
+## M8: what was checked
 
 | Check | Result |
 |---|---|
-| A test client that plays a graphical interface | It uses all 48 methods, and nothing it needs is missing |
+| Moving, searching, marking and clearing with the same keys in six lists: collections, items, files, citing works, choosing a collection, help | The same everywhere. No key has two meanings |
+| Select an item, list what cites it, search, mark from two searches, add | Both marked works are in the collection and gone from the list. In another collection the same work is offered again, and adding it creates no second item |
+| The real OpenAlex, with the engine on the real server | A paper with 290,657 citing works: the first 100 after about 2 s, a search among all of them 1,608. The key is not stored there |
+| Finding items by DOI, arXiv ID, PubMed ID or title only | 7 of 7. A wrong year, a wrong author, an invented title and an unknown DOI are refused |
+| Terminals from 200 x 60 down to 40 x 10 | The list is always there; side by side, or one side at a time |
+| 3,000 items over ssh | The first 200 at once, the rest while scrolling, `G` goes to the last one |
+| Another client changes something, also while an editor is open | It appears, and the cursor stays on its line |
+| The engine is killed | A message, and the next key works again |
+| Threads, checked with the thread sanitizer | Nothing reported |
+| Release and sanitizer builds, clean Debian 12 and 13 without internet | All tests pass, nothing reported |
+
+These tests found five mistakes, all fixed: `bibterm add` refused texts longer than a file name; works without a DOI and
+with a short title were not recognized as being here; what happened while an editor was open was lost; a broken
+connection was sometimes not reported as such, so the program did not connect again; and books whose authors OpenAlex
+lists in another order were not found.
+
+**What changed for frontends:** opening files, writing notes, uploading and editing fields moved from the CLI into the
+shared client code. The engine now builds the tree of collections. The CLI kept only its arguments and output.
+
+## Before M8: the protocol for any frontend
+
+| Check | Result |
+|---|---|
+| A test client that plays a graphical interface | It uses every method, and nothing it needs is missing |
 | The same calls again, about 850 times, each with one wrong value | The engine answers each one, and the data stays sound |
 | [The description of the protocol](../protocol.md) | A test fails if it lacks a method. Its example program runs as printed |
 | All tests on a computer without internet | They pass |
@@ -278,9 +301,9 @@ through doi.org, Open Library and Crossref.
 
 ## Waiting for you
 
-What kind of graphical interface you want. See the next step.
+Nothing.
 
 ## Next step
 
-M8 is the graphical interface, which gets its own plan. It starts with your decision what it should be: a desktop
-program, a page in the browser, or a full-screen program in the terminal.
+Everything in the plan is built. Ideas that came up, none of them started: showing which papers in the library cite each
+other, macOS and Windows, and citation styles such as APA.

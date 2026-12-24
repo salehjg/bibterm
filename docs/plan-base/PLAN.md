@@ -51,19 +51,31 @@ Papis is GPL and Zotero is AGPL. This design borrows ideas from them, not code.
 ```
  laptop                                      server (or the same machine)
 ┌────────────────────┐    ssh stdin/stdout   ┌──────────────────────────────┐
-│ bibterm (CLI)      │◄─────────────────────►│ bibterm-engine               │
-│ later: GUI         │   or forwarded socket │  database, files, index      │
+│ bibterm (commands) │◄─────────────────────►│ bibterm-engine               │
+│ bibterm-tui        │   or forwarded socket │  database, files, index      │
 │ working copies     │                       │  import, search, AI, BibTeX  │
 └────────────────────┘                       └──────────────┬───────────────┘
                                                             │ 127.0.0.1:8080
                                                       llama-server (your llm tool)
 ```
 
-There are two main programs:
+There are three main programs:
 
 - `bibterm-engine` owns the data folder. It is the only program that reads or writes it, apart from the
   small `bibterm-pdf` helper it starts to read a PDF.
 - `bibterm` is the CLI. It holds only a connection address and working copies of files you opened.
+- `bibterm-tui` fills the whole terminal, like vim or htop. See section 13.
+
+**Frontends stay thin, so another one needs no changes to the rest:**
+
+| Layer | What it holds | Lines |
+|---|---|---|
+| Engine | All rules: search, import, citations, conflicts, BibTeX, AI, backup | about 6,900 |
+| Shared client code, `src/client` | What must happen on the user's own computer: connecting, working copies, opening and editing files, reading Zotero's data | about 1,900 |
+| CLI, `src/cli` | Arguments in, text out | about 1,400 |
+| Full screen, `src/tui` | Keys in, lists out | about 1,650 |
+
+Neither frontend knows the other. Both are tested against the same engine.
 
 ### How a client connects
 
@@ -309,8 +321,9 @@ can do, a GUI can do too.
 |---|---|
 | Read and edit any record, with history and undo | `record.get`, `.list`, `.create`, `.edit`, `.remove`, `.history`, `.undo` |
 | Fast lists: pages, sorting and totals | `item.search` |
+| Works that cite an item or that it cites, without those that are here already | `item.citations` |
 | Counts and completion: tags, types, years, libraries, collections, fields | `item.count` |
-| Forms for any item type; collections by path | `type.get`, `collection.find` |
+| Forms for any item type; the tree of collections; collections by path | `type.get`, `collection.tree`, `collection.find` |
 | Live updates when another client changes something | `changes.wait` |
 | Files, whole or in part, and their versions | `blob.put`, `blob.get`, `file.add`, `file.edit`, `file.commit` |
 | Settling a conflict | `file.pick`, `file.keep-both`, `file.merge` |
@@ -645,6 +658,7 @@ built with bibterm. Installed system libraries are ignored, so every machine bui
 | Mbed TLS 3.6 | HTTPS and SHA-256 | Apache 2.0 or GPL |
 | MuPDF 1.28 | PDF text, page images, annotations, text recognition | AGPL |
 | fkYAML 0.4 | Reading Papis libraries, in the CLI only | MIT |
+| FTXUI 6.1 | Drawing `bibterm-tui` | MIT |
 | doctest 2.5 | Tests only | MIT |
 
 The engine is 7 MB and `bibterm-pdf` 20 MB, and both need only the C library. Most of the second is MuPDF with
@@ -673,6 +687,7 @@ src/pdf/      bibterm-pdf, the helper around MuPDF
 src/rpc/      Channel (frames and messages), shared by both programs
 src/client/   client library: Client, Workspace (working copies), Backup, and taking over other libraries
 src/cli/      the CLI, a thin layer over the client library
+src/tui/      the full-screen frontend, another one
 tests/        unit tests and end-to-end tests
 ```
 
@@ -688,7 +703,10 @@ tests/        unit tests and end-to-end tests
 | `Server`, `Client` | Method dispatch on one side, typed calls on the other |
 | `Workspace` | Working copies and the upload queue |
 
-There is no inheritance so far. Item types are data, the web services differ only in one function each, and
+| `OpenAlex` | Citations, and bringing its records into the usual form |
+| `App`, `List` | The full-screen frontend: one table of keys, and what all lists have in common |
+
+Inheritance is used in one place: every list of the full-screen frontend derives from `List`. Item types are data, the web services differ only in one function each, and
 pipes, ssh and sockets are all file descriptors, so one `Channel` class covers them.
 
 ## 12. CLI
@@ -699,9 +717,10 @@ bibterm add FILE|DOI|ARXIV|ISBN|BIB     --type --to COLLECTION --tag --again
 bibterm lookup ITEM                     look it up again
 bibterm accept ITEM                     NUMBER | DOI | none
 bibterm duplicates
+bibterm citing | references ITEM WORDS   --to COLLECTION --sort --limit --all
 bibterm text | annotations ITEM
 bibterm search QUERY                    --sort --json
-bibterm show | set | tag | rm ITEM
+bibterm show | set | edit | tag | rm ITEM
 bibterm attach | detach | rename | get | open | note ITEM
 bibterm count tag|type|year|field...    QUERY
 bibterm sync | status                   --clean
@@ -729,7 +748,43 @@ bibterm-engine --listen PATH
 
 `ITEM` is a citation key or the start of an ID. `--json` gives output for scripts.
 
-## 13. Installation
+### Citations
+
+`bibterm citing ITEM` lists the works that cite an item, newest first, and `bibterm references ITEM` those that it cites.
+They come from openalex.org.
+
+- **What is here already is left out:** with `--to COLLECTION`, what this collection or one below it has. A work that
+  is only elsewhere in the library is shown with its citation key, and adding it does not create a second item.
+- **The same work is recognized** by its DOI, by the arXiv ID of its preprint, by title and year, or by title and
+  web address.
+- **Adding takes the full record from doi.org**, and the abstract from OpenAlex. Works without a DOI use OpenAlex's
+  record.
+- **An item is found there** by DOI, arXiv ID or PubMed ID, or else by title, if the year fits and the first author is
+  among those listed there.
+- **The key** is read from `OPENALEX_API_KEY` on the user's own computer, sent along with each request, and never
+  stored. A free one covers about 10,000 pages of 100 works a day. Without one it works, too, but for fewer requests.
+
+## 13. Full-screen frontend
+
+`bibterm-tui` shows the collections on the left, and on the right a list with the details of the current line below it.
+
+**The same keys work everywhere.** One table in `keys.cpp` says what each key does; the help and the line at the bottom
+are made from it. Moving, searching with `/` and marking with `Space` are written once, in `List`. Each place is such a
+list and adds only what is special about it:
+
+| List | What its own keys do |
+|---|---|
+| Collections, saved searches, trash | Add, rename, remove a collection |
+| Items | Open, note, edit, tags, add, put into, remove, undo, citations, identify |
+| Files of an item | Open, edit a note, attach, remove |
+| Works that cite an item, or that it cites | Add the marked ones here, open the web page, sort by citations |
+| Choosing a collection; suggestions; the help | Take the current line |
+
+- **It never waits for the engine.** Requests run beside it, and a newer search replaces one that has not started.
+- **It follows changes by others.** A second connection reports them, and the cursor stays on its line.
+- **Everything else is a command away:** `:` runs any `bibterm` command, with `%` for the current item.
+
+## 14. Installation
 
 ```
 cmake -B build && cmake --build build && cmake --install build --prefix ~/.local
@@ -742,7 +797,7 @@ cmake -B build && cmake --build build && cmake --install build --prefix ~/.local
   opens a new ssh connection, so turning on `ControlMaster` in your ssh config makes them faster: 28 ms
   instead of 161 ms on a local test server.
 
-## 14. Milestones
+## 15. Milestones
 
 Each one ends in something usable, and its check must pass before the next begins.
 
@@ -755,9 +810,9 @@ Each one ends in something usable, and its check must pass before the next begin
 | M5 | Backup, restore, check, prune | Restore under another path and user, compare every record and hash, and confirm the old path appears nowhere; damage files and repair them |
 | M6 | Search by meaning, questions, summaries, tags | The search test above; a fake API for errors and timeouts, then your real server; answers cite real pages |
 | M7 | Migration from Zotero and Papis | Item, collection, note and file counts match the source |
-| M8 | GUI | Planned separately. Before it started, a test client used every method in section 6 |
+| M8 | Full-screen frontend in the terminal; works that cite an item | The same keys work in every list; marked works are added, and none twice; both frontends share the code for opening and editing |
 
-## 15. Your requirements and where they are covered
+## 16. Your requirements and where they are covered
 
 | Requirement | Section |
 |---|---|
@@ -766,7 +821,7 @@ Each one ends in something usable, and its check must pass before the next begin
 | Reliable DOI and ISBN detection | 8 |
 | AI search over the text | 9 |
 | Access managed only through ssh | 1, 3 |
-| No server; many devices; simple on one machine | 1, 3, 13 |
+| No server; many devices; simple on one machine | 1, 3, 14 |
 | Libraries, collections, nested subcollections | 4 |
 | Several files and notes per item | 4 |
 | Item types you can add to | 4 |
@@ -778,6 +833,9 @@ Each one ends in something usable, and its check must pass before the next begin
 | Minimal dependencies, all built from source | 11 |
 | Python and venv clashes | 8 |
 | Advanced search | 7 |
+| Works that cite an item, to pick from | 12 |
+| The same keys in every list | 13 |
+| Another frontend without rewriting the rest | 3, 6 |
 | BibTeX for each item | 4, 8 |
 | Metadata from an imported PDF, after studying Papis and Zotero | 2, 8 |
 | Local LLM, using your existing tool | 9 |
@@ -786,7 +844,7 @@ Each one ends in something usable, and its check must pass before the next begin
 | Simultaneous clients, conflicts, file versions, merging | 5 |
 | C++ and CMake, small and well structured | 11 |
 
-## 16. Decisions
+## 17. Decisions
 
 - **Name:** bibterm.
 - **License:** AGPL-3.0. It fits MuPDF directly and is the license Zotero uses.

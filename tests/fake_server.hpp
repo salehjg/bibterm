@@ -1,6 +1,8 @@
 #pragma once
-// A server with an OpenAI-style API that knows nothing, but can fail in every way a real one does. The name
-// of the model says how it behaves.
+// Plays the services the engine asks. As a language model with an OpenAI-style API it knows nothing, but can
+// fail in every way a real one does; the name of the model says how it behaves. As OpenAlex it knows one
+// work, which 250 others cite. None of these has a DOI, because the engine would look that up on the
+// internet.
 #include <httplib.h>
 
 #include <atomic>
@@ -8,11 +10,11 @@
 #include <nlohmann/json.hpp>
 #include <thread>
 
-class FakeAi {
+class FakeServer {
   public:
     using json = nlohmann::json;
 
-    FakeAi() {
+    FakeServer() {
         server_.Post("/v1/embeddings", [this](const httplib::Request& r, httplib::Response& out) {
             const json body = json::parse(r.body);
             if (!allowed(r, out)) return;
@@ -44,15 +46,26 @@ class FakeAi {
                 stream(model, out);
             }
         });
+        server_.Get("/works", [this](const httplib::Request& r, httplib::Response& out) {
+            if (allowed(r, out)) out.set_content(citations(r).dump(), "application/json");
+        });
+        server_.Get("/works/(.*)", [this](const httplib::Request& r, httplib::Response& out) {
+            if (!allowed(r, out)) return;
+            if (r.matches[1] == "doi:10.1000/cited")
+                out.set_content(R"({"id": "https://openalex.org/W1"})", "application/json");
+            else
+                out.status = 404;
+        });
         port = server_.bind_to_any_port("127.0.0.1");
         thread_ = std::thread([this] { server_.listen_after_bind(); });
         server_.wait_until_ready();
     }
-    ~FakeAi() {
+    ~FakeServer() {
         server_.stop();
         thread_.join();
     }
-    std::string url() const { return "http://127.0.0.1:" + std::to_string(port) + "/v1"; }
+    std::string url() const { return openalex() + "/v1"; }
+    std::string openalex() const { return "http://127.0.0.1:" + std::to_string(port); }
 
     int port = 0;
     std::string answer = "It is so [1]. This is made up [99].", key;
@@ -65,6 +78,35 @@ class FakeAi {
         if (key.empty() || r.get_header_value("Authorization") == "Bearer " + key) return true;
         out.status = 401;
         return false;
+    }
+
+    static json citations(const httplib::Request& r) {
+        const std::string filter = r.get_param_value("filter"), mark = "title_and_abstract.search:";
+        const size_t at = filter.find(mark);
+        const std::string wanted = at == filter.npos ? "" : filter.substr(at + mark.size());
+        std::vector<json> works;
+        for (int i = 0; filter.starts_with("cites:W1") && i < 250; ++i) {
+            const char* topic = i % 3 == 0 ? "solvers" : i % 3 == 1 ? "graphs" : "weather";
+            if (wanted.find_first_not_of(' ') != wanted.npos && wanted.find(topic) == wanted.npos) continue;
+            works.push_back({{"title", "Work " + std::to_string(i) + " about " + topic},
+                             {"type", "article"},
+                             {"publication_date", std::to_string(2026 - i / 25) + "-01-02"},
+                             {"cited_by_count", i},
+                             {"authorships", {{{"author", {{"display_name", "Ann van Test"}}}}}},
+                             {"abstract_inverted_index", {{"All", {0}}, {"about", {1}}, {topic, {2, 3}}}},
+                             {"primary_location",
+                              {{"landing_page_url", "https://example.org/" + std::to_string(i)},
+                               {"source", {{"type", "journal"}, {"display_name", "Journal of Tests"}}}}}});
+        }
+        if (r.get_param_value("sort") == "cited_by_count:desc") std::reverse(works.begin(), works.end());
+        const std::string cursor = r.get_param_value("cursor");
+        const size_t start = cursor == "*" ? 0 : std::stoul(cursor),
+                     size = std::stoul(r.get_param_value("per_page")),
+                     end = std::min(start + size, works.size());
+        json out{{"meta", {{"count", works.size()}, {"next_cursor", std::to_string(end)}}},
+                 {"results", json::array()}};
+        for (size_t i = start; i < end; ++i) out["results"].push_back(works[i]);
+        return out;
     }
 
     // Words with the same meaning give the same vector, which is all this model understands.

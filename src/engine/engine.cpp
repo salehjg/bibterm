@@ -450,6 +450,35 @@ json Engine::collection(const std::string& library, const std::string& path, boo
     return found;
 }
 
+json Engine::tree(const std::string& library) {
+    index_.catch_up();
+    std::map<std::string, std::set<std::string>> items;  // by collection
+    for (auto& [item, collection] : index_.memberships()) items[collection].insert(item);
+    std::vector<json> all = db_.find("collection");
+    std::ranges::sort(all, {}, [](const json& c) { return lower(string_at(c, "name")); });
+    json out = json::array();
+    // Adds the collections below `parent`, and returns the items in them.
+    std::function<std::set<std::string>(const std::string&, const std::string&, const std::string&, int)>
+        add = [&](const std::string& in, const std::string& parent, const std::string& path, int depth) {
+            std::set<std::string> below;
+            for (auto& c : all) {
+                if (c["library"] != in || string_at(c, "parent") != parent) continue;
+                const size_t place = out.size();
+                out.push_back(c);
+                out[place]["depth"] = depth;
+                out[place]["path"] = path + string_at(c, "name");
+                std::set<std::string> inside = add(in, c["id"], path + string_at(c, "name") + "/", depth + 1);
+                inside.merge(items[c["id"]]);
+                out[place]["count"] = inside.size();
+                below.merge(inside);
+            }
+            return below;
+        };
+    for (auto& record : db_.find("library"))
+        if (library.empty() || record["id"] == library) add(record["id"], "", "", 0);
+    return out;
+}
+
 std::vector<std::string> Engine::names(const std::string& kind, const std::string& name) {
     if (kind == "search") return {string_at(get("search", name), "query")};
     std::vector<std::string> ids;

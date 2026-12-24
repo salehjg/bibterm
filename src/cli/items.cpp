@@ -1,8 +1,14 @@
 // Commands for items: adding, searching, showing and editing.
 
+#include <unistd.h>
+
+#include <algorithm>
+#include <iomanip>
 #include <map>
+#include <sstream>
 
 #include "cli/common.hpp"
+#include "client/citations.hpp"
 
 namespace bt {
 
@@ -36,7 +42,7 @@ void print_import(const std::string& name, const json& result) {
         {"found", ""},
         {"added", ""},
         {"attached", "This item was already there and now has the file: "},
-        {"exists", "Already there, nothing added (see --again): "},
+        {"exists", "Already there (see --again): "},
         {"unsure", "Added, but is it one of these? "},
         {"unknown", "Added without details: "},
         {"retry", "Added without details for now: "}};
@@ -54,7 +60,8 @@ void add(const AddOptions& o) {
     if (!o.type.empty()) base["type"] = o.type;
     Strings files, bibliographies, ids;
     for (auto& source : o.sources) {
-        if (fs::exists(source)) {
+        std::error_code no_file;  // such as a long abstract, which cannot be a file name
+        if (fs::exists(source, no_file)) {
             (fs::path(source).extension() == ".bib" ? bibliographies : files).push_back(source);
         } else {
             if (source.find('=') == source.npos || source.starts_with("http")) {
@@ -96,7 +103,7 @@ void add(const AddOptions& o) {
         }
     };
     for (auto& id : ids) import(id, {{"id", id}});
-    for (auto& file : files) import(file, {{"file", uploaded(file, "main")}});
+    for (auto& file : files) import(file, {{"file", upload_file(engine(), file, "main")}});
     if (files.empty() && bibliographies.empty() && ids.empty()) {
         if (base["fields"].empty())
             throw Error("invalid", "nothing to add; give a file, a DOI, or fields such as title=\"...\"");
@@ -105,6 +112,66 @@ void add(const AddOptions& o) {
     }
     if (as_json) readable(results);
     if (failed) throw Error("failed", "not everything was added");
+}
+
+// "1 3-5" or "all", as positions in a list of this size.
+std::vector<size_t> chosen(const std::string& answer, size_t size) {
+    std::vector<size_t> out;
+    std::istringstream words(answer);
+    for (std::string word; words >> word;) {
+        const size_t dash = word.find('-');
+        size_t first = 1, last = size;
+        if (word != "all") {
+            if (word.find_first_not_of("0123456789-") != word.npos || dash == 0 || word.size() > 9)
+                throw Error("invalid", "expected numbers such as 1 3-5, or all: " + word);
+            first = std::stoul(word);
+            last = dash == word.npos ? first : std::strtoul(word.c_str() + dash + 1, nullptr, 10);
+        }
+        if (first < 1 || last < first || last > size) throw Error("invalid", "there is no " + word);
+        for (size_t i = first; i <= last; ++i)
+            if (std::find(out.begin(), out.end(), i - 1) == out.end()) out.push_back(i - 1);
+    }
+    return out;
+}
+
+struct CitationOptions {
+    std::string direction, item, collection, library = "main", sort = "-date";
+    Strings words;
+    size_t limit = 50;
+    bool all = false;
+};
+
+void show_citations(const CitationOptions& o) {
+    json wanted{{"id", o.item}, {"direction", o.direction}, {"query", joined(o.words)}, {"sort", o.sort}};
+    json collections = json::array();
+    if (!o.collection.empty()) {
+        wanted["collection"] = collection_id(library_id(o.library), o.collection, true);
+        collections.push_back(wanted["collection"]);
+    }
+    Citations citations(wanted);
+    json works = json::array();
+    while (works.size() < o.limit && citations.more())
+        for (auto& work : citations.next(engine()))
+            if (works.size() < o.limit) works.push_back(work);
+    if (readable(works)) {
+        size_t number = 0;
+        for (auto& work : works)
+            std::cout << std::setw(4) << ++number << ". " << bold(headline(work["record"])) << "\n      "
+                      << work_details(work) << "\n";
+        std::cout << works.size() << " shown of " << citations.total;
+        if (citations.left_out) std::cout << "; left out " << citations.left_out << " that are here already";
+        std::cout << "\n";
+    }
+    std::string answer = o.all ? "all" : "";
+    if (answer.empty() && !works.empty() && !as_json && isatty(0) && isatty(1)) {
+        std::cerr << "Add which ones" << (o.collection.empty() ? "" : " to " + o.collection)
+                  << "? Such as 1 3-5, or all; Enter for none: ";
+        std::getline(std::cin, answer);
+    }
+    for (const size_t i : chosen(answer, works.size())) {
+        const json result = add_work(engine(), works[i], library_id(o.library), collections);
+        if (!as_json) print_import(plain(works[i]["id"]), result);
+    }
 }
 
 }  // namespace
@@ -201,6 +268,28 @@ void add_item_commands(CLI::App& app) {
             }
         }
     });
+    static CitationOptions citing;
+    for (const char* direction : {"citing", "cited"}) {
+        const bool forward = direction == std::string("citing");
+        c = app.add_subcommand(forward ? "citing" : "references",
+                               forward ? "List works that cite an item, newest first, and add some of them"
+                                       : "List the works an item cites, and add some of them");
+        c->add_option("item", citing.item, "Citation key, or the start of an ID")->required();
+        c->add_option("words", citing.words, "Only works with these words in their title or abstract");
+        c->add_option("--to", citing.collection,
+                      "Leave out what this collection has, and add to it; without it, the library counts");
+        c->add_option("--lib", citing.library, "Library");
+        c->add_option("--sort", citing.sort, "date or cited; - in front reverses");
+        c->add_option("--limit", citing.limit, "Show at most this many");
+        c->add_flag("--all", citing.all, "Add all that are shown, without asking");
+        c->footer(
+            "From openalex.org. A free key from openalex.org/settings/api-key in the variable\n"
+            "OPENALEX_API_KEY allows more requests a day.");
+        c->callback([direction] {
+            citing.direction = direction;
+            show_citations(citing);
+        });
+    }
     c = item_command("set", "Change fields: NAME=VALUE...; an empty value removes the field");
     c->add_option("values", values)->required();
     c->callback([] { edit("item", item, values); });

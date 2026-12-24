@@ -1,0 +1,253 @@
+#include "tui/app.hpp"
+
+#include <ftxui/component/component.hpp>
+#include <ftxui/screen/string.hpp>
+
+#include "client/editing.hpp"
+#include "tui/places.hpp"
+
+namespace bt {
+
+using namespace ftxui;
+
+App::App(Outside outside, std::string engine_name, std::string command)
+    : outside_(std::move(outside)),
+      engine_name_(std::move(engine_name)),
+      command_(std::move(command)),
+      collections_(std::make_shared<Collections>(*this)),
+      items_(std::make_shared<Items>(*this)) {
+    changed();
+}
+
+Done App::perform(std::unique_ptr<Client>& client, const json& connection, const Job& job) {
+    try {
+        if (!client) client = std::make_unique<Client>(connection);
+        return job(*client);
+    } catch (const Error& e) {
+        if (e.code == "unreachable") client.reset();
+        return [this, message = std::string(e.what())] { say(message, true); };
+    } catch (const std::exception& e) {
+        return [this, message = std::string(e.what())] { say(message, true); };
+    }
+}
+
+// ---------- Places ----------
+
+List& App::list() {
+    if (on_the_left_) return *collections_;
+    return opened_.empty() ? static_cast<List&>(*items_) : *opened_.back();
+}
+
+void App::go_to(const Place& place) {
+    place_ = place;
+    items_->restart();
+}
+
+void App::open(std::shared_ptr<List> list) {
+    if (opened_.empty()) from_the_left_ = on_the_left_;
+    on_the_left_ = false;
+    opened_.push_back(list);
+    list->load();
+}
+
+void App::close() {
+    if (opened_.empty()) {
+        on_the_left_ = true;
+    } else {
+        opened_.pop_back();
+        on_the_left_ = opened_.empty() && from_the_left_;
+    }
+}
+
+void App::changed() {
+    collections_->load();
+    items_->load();
+    work("waiting", [this](Client&) -> Done {
+        const Workspace workspace;
+        size_t count = 0;
+        for (auto& copy : workspace.copies()) count += workspace.changed(copy);
+        return [this, count] { show_waiting(count); };
+    });
+}
+
+// ---------- Input ----------
+
+void App::say(const std::string& message, bool problem) {
+    message_ = message;
+    problem_ = problem;
+}
+
+void App::ask(const std::string& question, Done yes) {
+    say(question + " y/n");
+    yes_ = std::move(yes);
+}
+
+void App::prompt(const std::string& label, const std::string& text,
+                 std::function<void(const std::string&)> enter,
+                 std::function<void(const std::string&)> typing) {
+    label_ = label;
+    typed_ = text;
+    cancel_ = nullptr;
+    InputOption option;
+    option.multiline = false;
+    option.cursor_position = static_cast<int>(text.size());
+    option.transform = [](InputState state) { return state.element; };
+    option.on_change = [this, typing] {
+        if (typing) typing(typed_);
+    };
+    option.on_enter = [this, enter] {
+        const std::string answer = typed_;
+        const Component keep = std::exchange(input_, nullptr);  // it is still running this function
+        enter(answer);
+    };
+    input_ = Input(&typed_, option);
+}
+
+bool App::event(const Event& event) {
+    if (input_) {
+        const Component input = input_;
+        if (event == Event::Escape) {
+            input_ = nullptr;
+            if (cancel_) cancel_();
+        } else {
+            input->OnEvent(event);
+        }
+        return true;
+    }
+    if (event == Event::Custom || event.is_mouse() || event.is_cursor_position()) return false;
+    say("");
+    if (yes_) {
+        const Done yes = std::exchange(yes_, nullptr);
+        if (event == Event::y) yes();
+        return true;
+    }
+    const Action action = action_for(event);
+    if (action == Action::none) return false;
+    if (!act(action)) say("This key (" + binding(action).label + ") does nothing here");
+    return true;
+}
+
+bool App::act(Action action) {
+    List& here = list();
+    const std::shared_ptr<List> self = here.shared_from_this();
+    switch (action) {
+        case Action::quit:
+            if (opened_.empty())
+                outside_.quit();
+            else
+                close();
+            return true;
+        case Action::pane:
+            on_the_left_ = !on_the_left_;
+            return true;
+        case Action::help:
+            open(std::make_shared<Help>(*this));
+            return true;
+        case Action::search: {
+            const auto search = [self](const std::string& text) { self->search(text); };
+            prompt("/", "", search,
+                   here.search_while_typing() ? search : std::function<void(const std::string&)>());
+            cancel_ = [search, before = here.query()] { search(before); };
+            return true;
+        }
+        case Action::command:
+            prompt(":", "", [this](const std::string& text) { run_command(text); });
+            return true;
+        case Action::upload:
+            work("", [this](Client& client) -> Done {
+                Workspace workspace;
+                const Synced result = upload_all(client, workspace, false);
+                std::string message;
+                for (auto& m : result.messages) message += (message.empty() ? "" : "; ") + m;
+                return [this, message, ok = result.complete] {
+                    say(message.empty() ? "There is nothing to upload" : message, !ok);
+                    changed();
+                };
+            });
+            return true;
+        default:
+            break;
+    }
+    if (here.handle(action)) return true;
+    if (action != Action::back) return false;
+    if (!on_the_left_) close();
+    return true;
+}
+
+void App::on_terminal(Done action) {
+    outside_.on_terminal([this, action] {
+        try {
+            action();
+        } catch (const std::exception& e) {
+            say(e.what(), true);
+        }
+    });
+}
+
+// Everything that has no key of its own. In the command, % stands for the current item.
+void App::run_command(const std::string& typed) {
+    if (typed == "q" || typed == "quit") return outside_.quit();
+    if (typed.empty()) return;
+    std::string command = typed, key;
+    if (const Row* row = items_->current()) key = row->data["citekey"];
+    for (size_t at = 0; (at = command.find('%', at)) != command.npos; at += key.size())
+        command.replace(at, 1, key);
+    on_terminal([this, command] {
+        std::printf("\033[1mbibterm %s\033[0m\n", command.c_str());
+        try {
+            run(command_ + " " + command + " #", "");
+        } catch (const Error&) {  // it has said why
+        }
+        std::printf("\nEnter goes back ");
+        std::fflush(stdout);
+        for (int c = std::getchar(); c != '\n' && c != EOF;) c = std::getchar();
+        changed();
+    });
+}
+
+// ---------- Drawing ----------
+
+// As many keys as fit, with the help first.
+Element App::hints(int width) {
+    std::vector<Action> actions{Action::help};
+    for (const Action action : list().actions()) actions.push_back(action);
+    for (const Action action : {Action::search, Action::mark, Action::command, Action::quit})
+        actions.push_back(action);
+    Elements out;
+    for (const Action action : actions) {
+        const Binding& b = binding(action);
+        const std::string key = " " + b.keys.substr(0, b.keys.find(' ')), label = " " + b.label + " ";
+        width -= string_width(key + label);
+        if (width < 0) break;
+        out.push_back(words(key) | bold | color(Color::Cyan));
+        out.push_back(words(label));
+    }
+    return hbox(std::move(out));
+}
+
+Element App::draw(int width, int height) {
+    List& main = opened_.empty() ? static_cast<List&>(*items_) : *opened_.back();
+    const bool narrow = width < 70;  // then only one side fits
+    Element right = main.draw(!on_the_left_) | flex;
+    if (Elements details = main.details(); !details.empty() && height >= 16)
+        right = vbox({right, vbox(std::move(details)) | focusPosition(0, main.details_from) | yframe |
+                                 borderStyled(ROUNDED, Color::GrayDark) |
+                                 size(HEIGHT, EQUAL, std::min(height * 2 / 5, 16))});
+    Elements sides;
+    if (!narrow || on_the_left_)
+        sides.push_back(collections_->draw(on_the_left_) |
+                        (narrow ? flex : size(WIDTH, EQUAL, std::min(width / 3, 32))));
+    if (!narrow || !on_the_left_) sides.push_back(right | flex);
+    Element line;
+    if (input_)
+        line = hbox({words(label_) | bold, input_->Render() | flex});
+    else
+        line = words(message_) | (problem_ ? color(Color::Red) : nothing);
+    return vbox({hbox({words(" bibterm ") | inverted | bold, words(" " + engine_name_), filler(),
+                       words(waiting_ ? std::to_string(waiting_) + " edited files wait for w " : "") |
+                           color(Color::Yellow),
+                       words(outside_.busy() ? "… " : "  ")}),
+                 hbox(std::move(sides)) | flex, line, hints(width)});
+}
+
+}  // namespace bt
