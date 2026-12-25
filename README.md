@@ -79,7 +79,11 @@ requests a day; it is not stored.
 bibterm-tui
 ```
 
-Collections on the left, items on the right, their details below. The same keys work in every list:
+Collections on the left, items on the right, their details below.
+
+**`Ctrl+P` finds everything by its name.** Type a few letters: `cib` is "Cited by", `gpu tun` goes to the collection
+GPU/Tuning, `zotero` takes over a Zotero library. Each line also shows the key, if there is one. Where a file or folder is
+asked for, Tab completes it. The same keys work in every list:
 
 | Key | |
 |---|---|
@@ -93,7 +97,7 @@ Collections on the left, items on the right, their details below. The same keys 
 | `f` | The files of an item, also to attach some |
 | `o` `n` `e` `t` | Open the file, write a note, edit the fields, change tags |
 | `p` `d` `u` | Put into a collection, remove, undo |
-| `:` | Any `bibterm` command, with `%` for the current item |
+| `^P` or `:` | All actions and collections by name, or any `bibterm` command, with `%` for the current item |
 | `?`, `q` | All keys, close |
 
 ## Reading, annotating and notes

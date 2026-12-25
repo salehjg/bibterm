@@ -14,7 +14,10 @@ class Collections : public List {
     std::vector<Action> actions() const override;
     void load() override;
     bool act(Action action) override;
+    std::string why_not(Action action) const override;
     void moved() override;
+    const std::vector<Row>& all() const { return all_; }
+    void select(const std::string& id);
 
   private:
     std::vector<Row> all_;
@@ -29,14 +32,17 @@ class Items : public List {
     void more() override;
     void rest() override;
     bool act(Action action) override;
+    std::string why_not(Action action) const override;
     ftxui::Elements details() const override;
     std::vector<Order> orders() const override;
-    void restart();   // for another place
-    void show_all();  // without a search; the cursor stays where it is
+    void restart();                       // for another place
+    void show_all();                      // without a search; the cursor stays where it is
+    void add(const std::string& source);  // a DOI, a file and so on
+    std::string full_query() const { return wanted()["query"]; }
+
   private:
     json wanted() const;
     void fetch(size_t from, size_t count, bool to_the_end = false);
-    void add(const std::string& source);
     void edit(const json& item);
     void remove();
     void tag(const std::string& tags);
@@ -53,6 +59,7 @@ class Files : public List {
     std::vector<Action> actions() const override;
     void load() override;
     bool act(Action action) override;
+    std::string why_not(Action action) const override;
     ftxui::Elements details() const override;
 
   private:
@@ -75,6 +82,7 @@ class Works : public List {
     void load() override;
     void more() override;
     bool act(Action action) override;
+    std::string why_not(Action action) const override;
     std::vector<Order> orders() const override;
     bool search_while_typing() const override { return false; }  // each search counts at OpenAlex
     ftxui::Elements details() const override;
@@ -102,6 +110,7 @@ class Chooser : public List {
     std::vector<Action> actions() const override;
     void load() override;
     bool act(Action action) override;
+    std::string why_not(Action action) const override;
 
   private:
     std::vector<Row> items_, all_;
@@ -115,6 +124,7 @@ class Suggestions : public List {
     std::vector<Action> actions() const override;
     void load() override;
     bool act(Action action) override;
+    std::string why_not(Action action) const override;
 
   private:
     void show_found();
@@ -131,6 +141,7 @@ class Orders : public List {
     std::vector<Action> actions() const override { return {Action::into, Action::back}; }
     void load() override;
     bool act(Action action) override;
+    std::string why_not(Action action) const override;
 
   private:
     std::shared_ptr<List> target_;

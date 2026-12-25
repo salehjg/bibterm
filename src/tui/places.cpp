@@ -16,9 +16,8 @@ constexpr size_t kPage = 200;  // items that are loaded at a time
 
 // ---------- Shared ----------
 
-static std::string expanded(const std::string& path) {
-    const char* home = std::getenv("HOME");
-    return path.starts_with("~/") && home ? home + path.substr(1) : path;
+static bool one_of(Action action, std::initializer_list<Action> all) {
+    return std::ranges::find(all, action) != all.end();
 }
 
 static std::string count_of(size_t n, const std::string& thing) {
@@ -159,6 +158,19 @@ void Collections::moved() {
         app_.go_to({data["path"], "in:" + row->id, data["library"], row->id});
 }
 
+void Collections::select(const std::string& id) {
+    query_.clear();
+    show_matching(all_);
+    const auto row = std::ranges::find(rows_, id, &Row::id);
+    if (row != rows_.end()) move_to(static_cast<size_t>(row - rows_.begin()));
+}
+
+std::string Collections::why_not(Action action) const {
+    if (one_of(action, {Action::into, Action::add})) return "";
+    if (!one_of(action, {Action::edit, Action::remove})) return "only for items, on the right";
+    return app_.place().collection.empty() ? "only for a collection" : "";
+}
+
 bool Collections::act(Action action) {
     const Place place = app_.place();
     const auto job = [this](const std::string& method, const json& params) {
@@ -172,7 +184,7 @@ bool Collections::act(Action action) {
             app_.focus_items();
             return true;
         case Action::add:
-            app_.prompt("New collection: ", place.collection.empty() ? "" : place.name + "/",
+            app_.prompt("New collection", place.collection.empty() ? "" : place.name + "/",
                         [job, place](const std::string& path) {
                             if (!path.empty())
                                 job("collection.find",
@@ -182,7 +194,7 @@ bool Collections::act(Action action) {
         case Action::edit: {
             if (place.collection.empty()) return false;
             const std::string name = current()->data["name"];
-            app_.prompt("New name: ", name, [job, place, name](const std::string& other) {
+            app_.prompt("New name", name, [job, place, name](const std::string& other) {
                 if (!other.empty() && other != name)
                     job("record.edit", {{"kind", "collection"},
                                         {"id", place.collection},
@@ -377,10 +389,15 @@ void Items::remove() {
 
 static Subject of_item(const json& item) { return {headline(item).title, {{"id", item["id"]}}}; }
 
+std::string Items::why_not(Action action) const {
+    return action == Action::add || current() ? "" : "there is no item here";
+}
+
 bool Items::act(Action action) {
     if (action == Action::add) {
-        app_.prompt("Add a DOI, arXiv ID, ISBN or file: ", "",
-                    [this](const std::string& source) { add(source); });
+        app_.prompt(
+            "Add a DOI, arXiv ID, ISBN or file", "", [this](const std::string& source) { add(source); },
+            paths);
         return true;
     }
     if (!current()) return false;
@@ -424,7 +441,7 @@ bool Items::act(Action action) {
             app_.open(std::make_shared<Suggestions>(app_, item));
             return true;
         case Action::tag:
-            app_.prompt("Tags, separated by commas; - in front removes: ", "",
+            app_.prompt("Tags, separated by commas; - in front removes", "",
                         [this](const std::string& tags) { tag(tags); });
             return true;
         case Action::copy: {
@@ -507,20 +524,31 @@ Elements Files::details() const {
     return out;
 }
 
+std::string Files::why_not(Action action) const {
+    if (one_of(action, {Action::add, Action::note})) return "";
+    if (!one_of(action, {Action::into, Action::open, Action::remove}))
+        return "not for files; h goes back to the item";
+    return current() ? "" : "there is no file here";
+}
+
 bool Files::act(Action action) {
     const std::string item = item_["id"];
     const auto self = std::static_pointer_cast<Files>(shared_from_this());
     if (action == Action::add) {
-        app_.prompt("Attach the file: ", "", [self, item](const std::string& path) {
-            if (path.empty()) return;
-            self->app_.work("", [self, item, path = expanded(path)](Client& client) -> Done {
-                client.call("file.add", {{"item", item}, {"file", upload_file(client, path, "attachment")}});
-                return [self] {
-                    self->load();
-                    self->app_.changed();
-                };
-            });
-        });
+        app_.prompt(
+            "Attach the file", "",
+            [self, item](const std::string& path) {
+                if (path.empty()) return;
+                self->app_.work("", [self, item, path = expanded(path)](Client& client) -> Done {
+                    client.call("file.add",
+                                {{"item", item}, {"file", upload_file(client, path, "attachment")}});
+                    return [self] {
+                        self->load();
+                        self->app_.changed();
+                    };
+                });
+            },
+            paths);
         return true;
     }
     if (action == Action::note && (!current() || current()->data["role"] != "note")) {
@@ -658,15 +686,15 @@ void Works::add() {
         (others ? " What was marked in the lists before (" + std::to_string(others) + ") is not added" : ""));
 }
 
+std::string Works::why_not(Action action) const {
+    if (!one_of(action,
+                {Action::add, Action::citing, Action::references, Action::into, Action::open, Action::copy}))
+        return "only for items in your library";
+    return current() ? "" : loading_ ? "still loading" : "there is no work here";
+}
+
 bool Works::act(Action action) {
-    const bool deeper = action == Action::citing || action == Action::references;
-    const bool about_works = deeper || action == Action::add || action == Action::into ||
-                             action == Action::open || action == Action::copy;
-    if (!about_works || (!current() && !loading_)) return false;
-    if (!current()) {
-        app_.say("Still loading …");
-        return true;
-    }
+    if (!current()) return false;
     const json work = current()->data;
     const std::string id = work["id"], page = web_address(work["record"]);
     switch (action) {
@@ -712,10 +740,16 @@ void Chooser::load() {
               });
 }
 
+std::string Chooser::why_not(Action action) const {
+    if (action == Action::add) return "";
+    if (!one_of(action, {Action::into, Action::put})) return "first choose a collection, or go back";
+    return current() ? "" : "there is no collection here";
+}
+
 bool Chooser::act(Action action) {
     const auto self = std::static_pointer_cast<Chooser>(shared_from_this());
     if (action == Action::add) {
-        app_.prompt("New collection: ", current() ? plain(current()->data["path"]) + "/" : "",
+        app_.prompt("New collection", current() ? plain(current()->data["path"]) + "/" : "",
                     [self, library = app_.place().library](const std::string& path) {
                         if (path.empty()) return;
                         self->app_.work("", [self, library, path](Client& client) -> Done {
@@ -783,10 +817,16 @@ void Suggestions::accept(const std::string& id) {
     app_.close();
 }
 
+std::string Suggestions::why_not(Action action) const {
+    if (one_of(action, {Action::add, Action::remove})) return "";
+    if (action != Action::into) return "first say what the item is, or go back";
+    return current() ? "" : "there is no suggestion";
+}
+
 bool Suggestions::act(Action action) {
     if (action == Action::add) {
         const auto self = std::static_pointer_cast<Suggestions>(shared_from_this());
-        app_.prompt("Its DOI, arXiv ID or ISBN: ", "", [self](const std::string& id) {
+        app_.prompt("Its DOI, arXiv ID or ISBN", "", [self](const std::string& id) {
             if (!id.empty()) self->accept(id);
         });
     } else if (action == Action::remove) {
@@ -808,6 +848,10 @@ void Orders::load() {
         rows.push_back({order.id, order.label, now ? "now: " + target_->order_text() : order.usual});
     }
     show_matching(rows);
+}
+
+std::string Orders::why_not(Action action) const {
+    return action == Action::into && current() ? "" : "first choose an order, or go back";
 }
 
 bool Orders::act(Action action) {

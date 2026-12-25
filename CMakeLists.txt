@@ -55,7 +55,8 @@ add_executable(bibterm
 target_link_libraries(bibterm PRIVATE bibterm_client cli11)
 target_precompile_headers(bibterm PRIVATE <CLI11.hpp> <nlohmann/json.hpp>)
 
-add_library(bibterm_tui_lib STATIC src/tui/keys.cpp src/tui/list.cpp src/tui/app.cpp src/tui/places.cpp)
+add_library(bibterm_tui_lib STATIC src/tui/keys.cpp src/tui/list.cpp src/tui/box.cpp src/tui/app.cpp
+    src/tui/places.cpp src/tui/commands.cpp)
 target_link_libraries(bibterm_tui_lib PUBLIC bibterm_client ftxui::component)
 add_executable(bibterm-tui src/tui/main.cpp)
 target_link_libraries(bibterm-tui PRIVATE bibterm_tui_lib cli11)

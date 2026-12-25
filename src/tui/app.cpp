@@ -16,6 +16,7 @@ App::App(Outside outside, std::string engine_name, std::string command)
       command_(std::move(command)),
       collections_(std::make_shared<Collections>(*this)),
       items_(std::make_shared<Items>(*this)) {
+    for (const std::string name : remembered("palette", json::array())) recent_.push_back(name);
     changed();
 }
 
@@ -104,33 +105,21 @@ void App::ask(const std::string& question, Done yes) {
 
 void App::prompt(const std::string& label, const std::string& text,
                  std::function<void(const std::string&)> enter,
-                 std::function<void(const std::string&)> typing) {
-    label_ = label;
-    typed_ = text;
-    cancel_ = nullptr;
-    InputOption option;
-    option.multiline = false;
-    option.cursor_position = static_cast<int>(text.size());
-    option.transform = [](InputState state) { return state.element; };
-    option.on_change = [this, typing] {
-        if (typing) typing(typed_);
-    };
-    option.on_enter = [this, enter] {
-        const std::string answer = typed_;
-        const Component keep = std::exchange(input_, nullptr);  // it is still running this function
-        enter(answer);
-    };
-    input_ = Input(&typed_, option);
+                 std::function<std::vector<Choice>(const std::string&)> choices) {
+    box_ = std::make_unique<Box>(
+        Box::Options{.label = label, .text = text, .enter = std::move(enter), .choices = std::move(choices)});
 }
 
 bool App::event(const Event& event) {
-    if (input_) {
-        const Component input = input_;
-        if (event == Event::Escape) {
-            input_ = nullptr;
-            if (cancel_) cancel_();
-        } else {
-            input->OnEvent(event);
+    if (event == Event::CtrlP && !(box_ && box_->is_palette())) {
+        open_palette();
+        return true;
+    }
+    if (box_) {
+        if (const auto then = box_->event(event)) {
+            if (!box_->at_the_bottom()) say("");  // a search may just have failed
+            box_.reset();
+            (*then)();
         }
         return true;
     }
@@ -143,8 +132,40 @@ bool App::event(const Event& event) {
     }
     const Action action = action_for(event);
     if (action == Action::none) return false;
-    if (!act(action)) say("This key (" + binding(action).label + ") does nothing here");
+    if (const std::string reason = why_not(action); !reason.empty())
+        say(binding(action).name + ": " + reason);
+    else
+        act(action);
     return true;
+}
+
+void App::leave() {
+    if (running_.empty()) return outside_.quit();
+    ask("Not finished yet: " + running_.front() + ". Quit anyway?", outside_.quit);
+}
+
+std::string App::why_not(Action action) {
+    switch (action) {
+        case Action::sort:
+            return list().orders().empty() ? "this list has a fixed order" : "";
+        case Action::into:
+        case Action::open:
+        case Action::files:
+        case Action::note:
+        case Action::edit:
+        case Action::tag:
+        case Action::add:
+        case Action::put:
+        case Action::remove:
+        case Action::undo:
+        case Action::citing:
+        case Action::references:
+        case Action::identify:
+        case Action::copy:
+            return list().why_not(action);
+        default:
+            return "";
+    }
 }
 
 bool App::act(Action action) {
@@ -154,10 +175,8 @@ bool App::act(Action action) {
         case Action::quit:
             if (!opened_.empty())
                 close();
-            else if (!running_.empty())
-                ask("Not finished yet: " + running_.front() + ". Quit anyway?", outside_.quit);
             else
-                outside_.quit();
+                leave();
             return true;
         case Action::pane:
             on_the_left_ = !on_the_left_;
@@ -167,17 +186,20 @@ bool App::act(Action action) {
             return true;
         case Action::search: {
             const auto search = [self](const std::string& text) { self->search(text); };
-            prompt("/", "", search,
-                   here.search_while_typing() ? search : std::function<void(const std::string&)>());
-            cancel_ = [search, before = here.query()] { search(before); };
+            Box::Options options{.label = "/", .enter = search, .at_the_bottom = true};
+            if (here.search_while_typing()) options.typing = search;
+            options.cancel = [search, before = here.query()] { search(before); };
+            box_ = std::make_unique<Box>(std::move(options));
             return true;
         }
         case Action::sort:
-            if (here.orders().empty()) return false;
             open(std::make_shared<Orders>(*this, self));
             return true;
-        case Action::command:
-            prompt(":", "", [this](const std::string& text) { run_command(text); });
+        case Action::palette:
+            open_palette();
+            return true;
+        case Action::exit:
+            leave();
             return true;
         case Action::upload:
             work("", [this](Client& client) -> Done {
@@ -212,7 +234,6 @@ void App::on_terminal(Done action) {
 
 // Everything that has no key of its own. In the command, % stands for the current item.
 void App::run_command(const std::string& typed) {
-    if (typed == "q" || typed == "quit") return outside_.quit();
     if (typed.empty()) return;
     std::string command = typed, key;
     if (const Row* row = items_->current()) key = row->data["citekey"];
@@ -233,12 +254,11 @@ void App::run_command(const std::string& typed) {
 
 // ---------- Drawing ----------
 
-// As many keys as fit, with the help first.
+// As many keys as fit; first the one that finds all the others.
 Element App::hints(int width) {
-    std::vector<Action> actions{Action::help};
+    std::vector<Action> actions{Action::palette, Action::help};
     for (const Action action : list().actions()) actions.push_back(action);
-    for (const Action action : {Action::search, Action::mark, Action::command, Action::quit})
-        actions.push_back(action);
+    for (const Action action : {Action::search, Action::mark, Action::quit}) actions.push_back(action);
     Elements out;
     for (const Action action : actions) {
         const Binding& b = binding(action);
@@ -265,19 +285,20 @@ Element App::draw(int width, int height) {
         sides.push_back(collections_->draw(on_the_left_, side) | size(WIDTH, EQUAL, side));
     if (!narrow || !on_the_left_) sides.push_back(right | flex);
     Element line;
-    if (input_)
-        line = hbox({words(label_) | bold, input_->Render() | flex});
+    if (box_ && box_->at_the_bottom())
+        line = box_->draw(width, height);
     else
         line = words(message_) | (problem_ ? color(Color::Red) : nothing);
     const std::string more =
         running_.size() > 1 ? " and " + std::to_string(running_.size() - 1) + " more" : "";
-    return vbox(
-        {hbox({words(" bibterm ") | inverted | bold, words(" " + engine_name_), filler(),
-               words(waiting_ ? std::to_string(waiting_) + " edited files wait for w " : "") |
-                   color(Color::Yellow),
-               words(running_.empty() ? "" : running_.front() + " …" + more + " ") | color(Color::Cyan),
-               words(outside_.busy() ? "… " : "  ")}),
-         hbox(std::move(sides)) | flex, line, hints(width)});
+    Element all =
+        vbox({hbox({words(" bibterm ") | inverted | bold, words(" " + engine_name_), filler(),
+                    words(waiting_ ? std::to_string(waiting_) + " edited files wait for w " : "") |
+                        color(Color::Yellow),
+                    words(running_.empty() ? "" : running_.front() + " …" + more + " ") | color(Color::Cyan),
+                    words(outside_.busy() ? "… " : "  ")}),
+              hbox(std::move(sides)) | flex, line, hints(width)});
+    return box_ && !box_->at_the_bottom() ? dbox({all, box_->draw(width, height)}) : all;
 }
 
 }  // namespace bt

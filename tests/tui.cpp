@@ -40,6 +40,7 @@ struct Terminal {
         std::ofstream(folder.path / "editor")
             << "case $1 in *item.txt) sed -i 's/^date: .*/date: 1999/' \"$1\";; "
                "*) echo written >> \"$1\";; esac\n";
+        if (!std::freopen("/dev/null", "r", stdin)) FAIL("no /dev/null");  // nobody presses Enter here
         server.key = "secret";
         connection = {{"data", (folder.path / "data").string()}};
         client = std::make_unique<Client>(connection);
@@ -76,7 +77,10 @@ struct Terminal {
         outside.copy = [this](const std::string& text) { copied.push_back(text); };
         outside.show = [this](const std::string& what) { shown.push_back(what); };
         outside.quit = [this] { ended = true; };
-        app = std::make_unique<App>(std::move(outside), "test", "bibterm");
+        // Instead of bibterm: writes down what it was asked to do.
+        std::ofstream(folder.path / "bibterm")
+            << "printf '%s|' \"$@\" >> " + (folder.path / "ran").string() + "\n";
+        app = std::make_unique<App>(std::move(outside), "test", "sh " + (folder.path / "bibterm").string());
         finish_jobs();
     }
     void finish_jobs() {
@@ -128,9 +132,181 @@ TEST_CASE("every key means one thing") {
     std::set<std::string> events;
     for (auto& b : bindings())
         for (auto& event : b.events) CHECK_MESSAGE(events.insert(event.input()).second, b.keys);
-    CHECK(bindings().size() == static_cast<size_t>(Action::quit));
+    CHECK(bindings().size() == static_cast<size_t>(Action::exit));
     CHECK(action_for(Event::j) == action_for(Event::ArrowDown));
     CHECK(action_for(Event::Character('~')) == Action::none);
+}
+
+TEST_CASE("the keys stay what they are") {
+    // People have these in their fingers. Whoever changes one has to change it here, too.
+    const std::map<std::string, Action> keys{
+        {"j", Action::down},       {"k", Action::up},   {"g", Action::top},    {"G", Action::bottom},
+        {"l", Action::into},       {"h", Action::back}, {"/", Action::search}, {" ", Action::mark},
+        {"v", Action::mark_all},   {"s", Action::sort}, {"r", Action::reload}, {"J", Action::details_down},
+        {"K", Action::details_up}, {"o", Action::open}, {"f", Action::files},  {"n", Action::note},
+        {"e", Action::edit},       {"t", Action::tag},  {"a", Action::add},    {"p", Action::put},
+        {"d", Action::remove},     {"u", Action::undo}, {"c", Action::citing}, {"C", Action::references},
+        {"i", Action::identify},   {"y", Action::copy}, {"w", Action::upload}, {":", Action::palette},
+        {"?", Action::help},       {"q", Action::quit}};
+    for (auto& [key, action] : keys) CHECK_MESSAGE(action_for(Event::Character(key)) == action, key);
+    for (auto& [event, action] : {std::pair{Event::Tab, Action::pane},
+                                  {Event::Escape, Action::clear},
+                                  {Event::Return, Action::into},
+                                  {Event::ArrowRight, Action::into},
+                                  {Event::ArrowLeft, Action::back},
+                                  {Event::CtrlD, Action::page_down},
+                                  {Event::CtrlU, Action::page_up},
+                                  {Event::CtrlP, Action::palette}})
+        CHECK(action_for(event) == action);
+}
+
+TEST_CASE("what is typed finds what is meant") {
+    const Choice cited{.name = "Cited by", .help = "Works that cite this one", .also = "citations"},
+        backup{.name = "Back up now", .also = "backup save copy"}, collection{.name = "Go to HPC/Größe"};
+    for (auto typed : {"cib", "cited", "by cit", "CITED BY", "citat", "works"})
+        CHECK(fitness(cited, typed) > 0);
+    for (auto typed : {"bib", "ited", "cx", "cited x", "ctd"}) CHECK(fitness(cited, typed) == 0);
+    CHECK(fitness(backup, "backup") > 0);
+    CHECK(fitness(collection, "grosse") == 0);
+    CHECK(fitness(collection, "hpc grö") > 0);
+    CHECK(fitness(collection, "groß") > 0);  // without the dots
+    const auto found = best({cited, backup, {.name = "By now", .why_not = "no"}, {.name = "By then"}}, "by");
+    REQUIRE(found.size() == 3);
+    CHECK(found[0].name == "By then");
+    CHECK(found[2].name == "By now");  // impossible things come last
+    CHECK(best({cited, backup}, " ").size() == 2);
+}
+
+TEST_CASE("everything can be found by its name") {
+    Terminal t;
+    t.add("First", "HPC/GPU");
+    t.start();
+    t.press("l");
+    std::set<std::string> names;
+    size_t impossible = 0;
+    for (auto& choice : t.app->everything("")) {
+        CHECK_MESSAGE(names.insert(choice.name).second, choice.name);  // no name twice
+        CHECK_MESSAGE(t.app->everything(choice.name)[0].name == choice.name, choice.name);
+        impossible += !choice.why_not.empty();
+    }
+    CHECK(names.size() > 50);
+    CHECK(impossible < 5);
+    for (auto& b : bindings()) CHECK_MESSAGE((names.contains(b.name) || b.action == Action::palette), b.name);
+    for (auto [typed, name] : {std::pair{"backwards", "Run: bibterm backwards"},
+                               {"cib", "Cited by"},
+                               {"delete", "Remove"},
+                               {"pdf", "Open"},
+                               {"filter", "Search this list"},
+                               {"bib import", "Import BibTeX file"},
+                               {"zot", "Import from Zotero"},
+                               {"gpu", "Go to HPC/GPU"},
+                               {"exit", "Quit bibterm"},
+                               {"question", "Ask a question"},
+                               {"attach", "Files and notes"}})
+        CHECK_MESSAGE(t.app->everything(typed)[0].name == name, typed);
+}
+
+TEST_CASE("no list does what it says it cannot do") {
+    Terminal t;
+    t.add("First", "A", {{"doi", "10.1000/cited"}});
+    const std::vector<Action> all{Action::into,     Action::open, Action::files,  Action::note,
+                                  Action::edit,     Action::tag,  Action::add,    Action::put,
+                                  Action::remove,   Action::undo, Action::citing, Action::references,
+                                  Action::identify, Action::copy};
+    for (std::string way : {"", "j", "l", "l/nothing\n", "lf", "lc", "lC", "lp", "li", "ls", "?"}) {
+        INFO(way);
+        t.start();
+        for (const char c : way) t.press("", {c == '\n' ? kEnter : Event::Character(c)});
+        List& list = t.app->list();
+        for (auto& action : all)
+            if (!list.why_not(action).empty()) CHECK_FALSE_MESSAGE(list.act(action), binding(action).name);
+    }
+}
+
+TEST_CASE("the command palette") {
+    Terminal t;
+    t.add("First", "HPC/GPU", {{"doi", "10.1000/cited"}});
+    t.add("Second", "HPC");
+    t.start();
+    auto palette = [&](const std::string& typed, const std::vector<Event>& then = {}) {
+        t.press("", {Event::CtrlP});
+        return t.press(typed, then);
+    };
+    std::string screen = palette("cib");
+    CHECK(has(screen, "What do you want to do?"));
+    CHECK(has(screen, "only for items, on the right"));  // the collections are active
+    screen = t.press("", {kEnter});
+    CHECK(has(screen, "Cited by: only for items, on the right"));
+    CHECK(has(screen, "What do you want to do?"));  // it stays open
+    t.press("", {kEscape});
+    CHECK_FALSE(has(t.screen(), "What do you want to do?"));
+
+    CHECK(has(palette("go gpu", {kEnter}), "1/1  HPC/GPU"));
+    CHECK(has(palette("cib", {kEnter}), "1/250  Works that cite First"));
+    CHECK(has(palette("sort", {kEnter}), "Sort by"));  // the list that is open now
+    CHECK(has(palette("go to all items", {kEnter}), "All items, by date added"));
+
+    // What was used last is first, also the next time.
+    CHECK(t.app->everything("")[0].name == "Go to All items");
+    CHECK(t.app->everything("")[1].name == "Sort this list");
+    t.start();
+    CHECK(t.app->everything("")[0].name == "Go to All items");
+
+    // The arrow keys go around, and ^P goes on, too.
+    palette("", {Event::ArrowUp, kEnter});
+    CHECK(has(t.screen(), "What do you want to do?"));  // the last one is impossible, and says why
+    t.press("", {Event::ArrowDown, Event::CtrlP, Event::ArrowUp, kEnter});
+    CHECK(has(t.screen(), "All items, by date added"));
+    CHECK_FALSE(has(t.screen(), "What do you want to do?"));
+    t.press("h");
+    // Everything else is a command.
+    t.press("l/first", {kEnter});
+    t.press(":show % it's | cat", {kEnter});
+    CHECK_FALSE(fs::exists(t.folder.path / "ran"));  // the shell refuses the lone quote
+    t.press(":count type", {kEnter});
+    t.press(":history", {kEnter});
+    palette("export bib");
+    t.press("", {kEnter});
+    CHECK(has(t.press("", {Event::CtrlU}), "Write the .bib file"));
+    t.press("", {kEscape});
+    CHECK(read_file(t.folder.path / "ran") == "count|type|history|anonfirst|");
+    t.press("", {Event::CtrlP});
+    t.press("save this", {kEnter});
+    t.press("Mine", {kEnter});
+    CHECK(has(t.press("", {Event::Tab}), "@mine"));
+    CHECK_FALSE(t.ended);
+    palette("exit", {kEnter});
+    CHECK(t.ended);
+}
+
+TEST_CASE("paths are completed") {
+    Terminal t;
+    t.start();
+    const fs::path place = t.folder.path / "home" / "papers";
+    fs::create_directories(place / "Reports" / "deep");
+    for (auto name : {"refs.bib", "references.txt", ".hidden", "ünique.pdf"})
+        std::ofstream(place / name) << "@book{x, title={From a file}}";
+    std::string screen = t.press("la~/pap");
+    CHECK(has(screen, "papers/"));
+    screen = t.press("", {Event::Tab});
+    CHECK(has(screen, "> ~/papers/ "));
+    CHECK(has(screen, "Reports/"));
+    CHECK_FALSE(has(screen, ".hidden"));
+    screen = t.press("re", {Event::Tab});  // Reports/, references.txt and refs.bib have only this in common
+    screen = t.press("f", {Event::Tab});
+    CHECK(has(screen, "> ~/papers/ref"));
+    CHECK(has(screen, "refs.bib"));
+    CHECK_FALSE(has(screen, "Reports/"));
+    t.press("s", {Event::Tab});
+    CHECK(has(t.screen(), "> ~/papers/refs.bib"));
+    CHECK(has(t.press("", {kEnter}), "From a file"));
+    // A folder under the cursor is entered, and what is typed always counts, too.
+    t.press("a~/papers/", {Event::ArrowDown});
+    CHECK(has(t.press("", {kEnter}), "deep/"));
+    t.press("", {kEscape});
+    CHECK(paths("/does/not/exist").empty());
+    CHECK(paths("10.1000/x").empty());
+    CHECK(paths("").empty());
 }
 
 TEST_CASE("the same keys work in every list") {
@@ -412,7 +588,7 @@ TEST_CASE("every list can be sorted in all its ways") {
     t.press("hc");
     CHECK(first("author") == "Work 201 about solvers");
     CHECK(first("title") == "Work 0 about solvers");
-    CHECK(has(t.press("hhs"), "does nothing here"));  // the collections are a tree
+    CHECK(has(t.press("hhs"), "Sort this list: this list has a fixed order"));
 }
 
 TEST_CASE("an item without files opens its web page") {
@@ -451,7 +627,7 @@ TEST_CASE("slow work does not hold up the rest") {
     CHECK(has(screen, "Adding refs.bib …"));
     CHECK(has(t.press("/first", {kEnter}), "1/1"));
     CHECK(has(t.press("c"), "Adding refs.bib … and 1 more"));
-    CHECK(has(t.press("a"), "Still loading"));
+    CHECK(has(t.press("a"), "Add: still loading"));
     t.press("h");
     screen = t.press("q");
     INFO(screen);
@@ -481,7 +657,7 @@ TEST_CASE("the list is there in every size") {
         int found = 0;
         for (size_t at = 0; (at = screen.find("Item ", at)) != screen.npos; ++at) ++found;
         CHECK(found >= lines);
-        CHECK(has(screen, "? help"));
+        CHECK(has(screen, "^P commands"));
     }
 }
 

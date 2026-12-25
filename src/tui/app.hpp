@@ -7,11 +7,10 @@
 #include <ftxui/component/component_base.hpp>
 
 #include "client/client.hpp"
+#include "tui/box.hpp"
 #include "tui/list.hpp"
-
 namespace bt {
 
-using Done = std::function<void()>;        // runs in the interface
 using Job = std::function<Done(Client&)>;  // runs beside it, because the engine may take a while
 
 struct Outside {
@@ -55,11 +54,13 @@ class App {
     void show(const std::string& what) { outside_.show(what); }
     void say(const std::string& message, bool problem = false);
     void ask(const std::string& question, Done yes);
+    // Asks for something to be typed. `choices` can suggest how to go on, such as paths().
     void prompt(const std::string& label, const std::string& text,
                 std::function<void(const std::string&)> enter,
-                std::function<void(const std::string&)> typing = nullptr);
-
-    void go_to(const Place& place);  // the list of items shows it
+                std::function<std::vector<Choice>(const std::string&)> choices = nullptr);
+    void open_palette();
+    std::vector<Choice> everything(const std::string& typed);  // what the palette shows
+    void go_to(const Place& place);                            // the list of items shows it
     const Place& place() const { return place_; }
     void focus_items() { on_the_left_ = false; }
     void open(std::shared_ptr<List> list);  // on top of the others
@@ -73,7 +74,12 @@ class App {
 
   private:
     bool act(Action action);
+    std::string why_not(Action action);
+    std::vector<Choice> commands();
     void run_command(const std::string& command);
+    void create(const std::string& kind, const json& record);
+    void leave();
+    void used(const std::string& name);
     ftxui::Element hints(int width);
 
     Outside outside_;
@@ -86,11 +92,11 @@ class App {
     size_t waiting_ = 0;               // edited files that are not uploaded
     std::deque<std::string> running_;  // slow jobs, in their order
 
-    std::string message_, label_, typed_;
+    std::string message_;
     bool problem_ = false;
-    ftxui::Component input_;  // while something is typed
-    Done cancel_;             // for Esc in the meantime
-    Done yes_;                // while a question waits for its answer
+    std::unique_ptr<Box> box_;         // while something is typed
+    std::vector<std::string> recent_;  // names of what was used last in the palette
+    Done yes_;                         // while a question waits for its answer
 };
 
 }  // namespace bt

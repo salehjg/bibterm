@@ -45,4 +45,7 @@ class Client {
 json saved_connection();
 void save_connection(const json& connection);
 
+// Small things a frontend remembers on this machine, such as where backups go. Losing them does no harm.
+json remembered(const std::string& name, const json& otherwise = nullptr);
+void remember(const std::string& name, const json& value);
 }  // namespace bt

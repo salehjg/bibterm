@@ -130,7 +130,7 @@ void List::show_matching(const std::vector<Row>& all) {
 }
 
 // The beginning of a text that fits, and … if it was longer. A Chinese character needs two places.
-static std::string fitted(const std::string& s, int width) {
+std::string fitted(const std::string& s, int width) {
     if (string_width(s) <= width) return s;
     std::string out;
     int used = 1;

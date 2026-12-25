@@ -175,4 +175,17 @@ json Client::receive(const std::string& method, const json& params, const fs::pa
     return result;
 }
 
+static fs::path memory_file(const std::string& name) {
+    return user_folder("XDG_STATE_HOME", ".local/state") / (name + ".json");
+}
+json remembered(const std::string& name, const json& otherwise) {
+    const json value =
+        fs::exists(memory_file(name)) ? json::parse(read_file(memory_file(name)), nullptr, false) : json();
+    return value.type() == otherwise.type() || otherwise.is_null() ? value : otherwise;
+}
+void remember(const std::string& name, const json& value) {
+    fs::create_directories(memory_file(name).parent_path());
+    write_file(memory_file(name), value.dump() + "\n");
+}
+
 }  // namespace bt

@@ -1,6 +1,6 @@
 #pragma once
-// What the keys do. This table is the only place that says so: every list uses it, and the help and the line
-// at the bottom are made from it.
+// What can be done, and with which key. This table is the only place that says so: every list uses it, and
+// the help, the command palette and the line at the bottom are made from it.
 
 #include <ftxui/component/event.hpp>
 #include <string>
@@ -41,9 +41,10 @@ enum class Action {
     upload,
     details_down,
     details_up,
-    command,
+    palette,
     help,
-    quit
+    quit,
+    exit
 };
 
 struct Binding {
@@ -52,6 +53,7 @@ struct Binding {
     std::string keys;   // as shown to the user
     std::string label;  // a word for the line at the bottom
     std::string help;
+    std::string name, also;  // in the command palette, and other words that find it there
 };
 
 const std::vector<Binding>& bindings();

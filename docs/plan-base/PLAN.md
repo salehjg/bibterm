@@ -770,8 +770,8 @@ They come from openalex.org.
 
 `bibterm-tui` shows the collections on the left, and on the right a list with the details of the current line below it.
 
-**The same keys work everywhere.** One table in `keys.cpp` says what each key does; the help and the line at the bottom
-are made from it. Moving, searching with `/` and marking with `Space` are written once, in `List`. Each place is such a
+**The same keys work everywhere.** One table in `keys.cpp` says what can be done and with which key; the help, the command
+palette and the line at the bottom are made from it. Moving, searching with `/` and marking with `Space` are written once, in `List`. Each place is such a
 list and adds only what is special about it:
 
 | List | What its own keys do |
@@ -795,7 +795,12 @@ list and adds only what is special about it:
 - **It never waits for the engine.** Requests run beside it, and a newer search replaces one that has not started.
   What asks services on the internet has a connection of its own, and the top line shows it until it is done.
 - **It follows changes by others.** A second connection reports them, and the cursor stays on its line.
-- **Everything else is a command away:** `:` runs any `bibterm` command, with `%` for the current item.
+- **Everything has a name, and `Ctrl+P` finds it.** The command palette shows all actions, with their keys, and all
+  collections. A word fits by its beginning, or by letters that begin words, so that few things fit by chance. What was
+  used last comes first; what is impossible right now comes last, with the reason. What fits nothing runs as a
+  `bibterm` command, with `%` for the current item. `:` opens the same.
+- **One table says everything about an action:** its key, name, other words for it, and help. Rare actions have a name but
+  no key.
 
 ## 14. Installation
 

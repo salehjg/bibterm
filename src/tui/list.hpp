@@ -15,8 +15,10 @@ namespace bt {
 // One line on the screen. (bt::text turns JSON into a string.)
 inline ftxui::Element words(const std::string& s) { return ftxui::text(s); }
 
-class App;
+// The beginning of a text that fits, and … if it was longer.
+std::string fitted(const std::string& s, int width);
 
+class App;
 // A way to sort a list. `usual` and `reversed` say in words what the two directions mean.
 struct Order {
     std::string id, label, usual, reversed;
@@ -40,8 +42,10 @@ class List : public std::enable_shared_from_this<List> {
     virtual void load() = 0;                          // the rows for query_; also after a change elsewhere
     virtual void more() {}                            // the next rows, if they come in parts
     virtual void rest() {}                            // all of them, to go to the end
-    virtual bool act(Action) { return false; }        // false if there is no such thing here
-    virtual void moved() {}                           // to another row
+    virtual bool act(Action) { return false; }        // after why_not has found nothing
+    // Why something cannot be done here and now. Empty if it can.
+    virtual std::string why_not(Action) const { return "not in this list"; }
+    virtual void moved() {}  // to another row
     virtual bool search_while_typing() const { return true; }
     virtual ftxui::Elements details() const { return {}; }
 
