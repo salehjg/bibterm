@@ -89,6 +89,7 @@ class App {
     size_t close_all(
         const List& present);  // back to the items; returns how much was marked in the other lists
     void changed();            // something in the data is different now
+    void replaced();           // another program has deleted or replaced everything
     List& list();              // where the keys go
   private:
     bool act(Action action);
@@ -100,6 +101,7 @@ class App {
     void add_next(std::shared_ptr<Adding> adding);
     std::shared_ptr<List> added_page(const Adding& adding);
     void connect(const json& connection);
+    void delete_everything();
     void leave();
     void used(const std::string& name);
     ftxui::Element hints(int width);

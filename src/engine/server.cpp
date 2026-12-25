@@ -280,6 +280,7 @@ const std::map<std::string, Handler> kMethods{
          return json{{"path", path.string()}, {"used", !r.engine.folder_is_given}};
      }},
     {"data.move", move_data},
+    {"data.wipe", [](Request& r) { return r.engine.wipe(r.str("confirm", "")); }},
     {"backup.status", [](Request& r) { return r.engine.backup_status(); }},
     {"prune", [](Request& r) { return r.engine.prune(r.params.value("really", false)); }},
     {"check", [](Request& r) { return r.engine.check(r.params.value("repair", false)); }},
@@ -309,6 +310,7 @@ void serve(Channel& channel, const std::function<Engine&()>& engine,
             auto handler = kMethods.find(method);
             if (handler == kMethods.end()) throw Error("invalid", "unknown method: " + method);
             request.emplace(Request{engine(), channel, params});
+            request->engine.require_place();
             answer["result"] = handler->second(*request);
         } catch (const Error& e) {
             fail(e.code, e.what(), e.data);

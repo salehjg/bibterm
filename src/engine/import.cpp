@@ -401,6 +401,11 @@ bool Engine::work(int limit) {
     } catch (const std::exception&) {  // it is still going on
     }
     for (int done = 0; done < limit; ++done) {
+        try {
+            require_place();
+        } catch (const Error&) {
+            break;  // others go on with what is there now
+        }
         catch_up();
         const auto task = index_.next_task();
         if (!task) break;

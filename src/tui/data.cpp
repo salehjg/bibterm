@@ -54,6 +54,8 @@ void App::back_up(const std::string& to) {
                 say("Backed up " + count_of(items, "item") + " and " + count_of(files, "file") + " to " +
                     folder);
             changed();
+            for (auto& list : opened_)  // they may say when the last backup was
+                if (dynamic_cast<Page*>(list.get())) list->load();
         };
     });
 }
@@ -192,6 +194,43 @@ void App::clean_up() {
     });
 }
 
+// ---------- Deleting everything ----------
+
+static const std::string kDeleting = "Deleting everything";
+
+void App::delete_everything() {
+    open(std::make_shared<Page>(*this, "Wipe the library", [this](Client& client) {
+        const Wipe there = before_wiping(client);
+        Lines lines;
+        for (auto& [name, value] : there.lines) lines.push_back({.name = name, .help = value});
+        lines.push_back({.name = "Back up first",
+                         .help = "Then come back here when that is done",
+                         .run = [this] { back_up(""); }});
+        auto type = [this, words = there.words] {
+            // Such as a backup, which might fail.
+            if (!running_.empty()) return say("First let this finish: " + running_.front(), true);
+            prompt("This cannot be undone. To delete everything, type: " + words, "",
+                   [this](const std::string& typed) {
+                       work_slowly(kDeleting, [this, typed](Client& again) -> Done {
+                           wipe(again, typed);
+                           remember("message", "Everything was deleted. This library is empty now");
+                           return [this] { outside_.restart(connection_); };
+                       });
+                   });
+        };
+        lines.push_back(
+            {.name = "Delete all this for good", .help = "Asks you to type a few words first", .run = type});
+        return lines;
+    }));
+}
+
+// Whatever is on the screen is not there any more, so a new start is best.
+void App::replaced() {
+    if (!running_.empty() && running_.front() == kDeleting) return;  // it was this one
+    remember("message", "Another program has deleted or replaced this library. This is what is there now");
+    outside_.restart(connection_);
+}
+
 // ---------- The folder ----------
 
 void App::move_to(const std::string& path) {
@@ -301,6 +340,9 @@ std::vector<Choice> App::library_commands() {
     if (!is_local())
         add("Use this machine", "Its own library, without a connection", "local disconnect",
             [this] { connect(json::object()); });
+    add("Wipe the library",
+        "Deletes all items, files, collections, the trash and settings. First shows what there is",
+        "delete everything erase empty reset database trash", [this] { delete_everything(); });
     return out;
 }
 

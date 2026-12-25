@@ -228,6 +228,19 @@ TEST_CASE("a frontend can do everything through the protocol") {
     Frontend target(json{{"data", (folder.path / "new").string()}});
     CHECK(target.send("snapshot.restore", {{"hash", snapshot["hash"]}}, mine / "copy.db")["items"] == 4);
 
+    // Deleting everything takes two steps, and then all others have to connect again.
+    {
+        Frontend other(json{{"data", (folder.path / "new").string()}});
+        other.call("record.create", {{"kind", "item"}, {"record", {{"fields", {{"title", "Fifth"}}}}}});
+        const std::string words = target.call("data.wipe")["confirm"];
+        CHECK(words == "delete 6 items");  // one of them is in the trash
+        CHECK(target.call("data.info")["items"] == 5);
+        CHECK(code_of([&] { target.call("data.wipe", {{"confirm", "delete 5 items"}}); }) == "invalid");
+        CHECK(target.call("data.wipe", {{"confirm", words}})["items"] == 6);
+        CHECK(target.call("data.info")["items"] == 0);
+        CHECK(code_of([&] { other.call("item.search"); }) == "unreachable");
+    }
+
     // A frontend with a mistake gets an error. It can neither stop the engine nor damage the data.
     const json removal{{"kind", "item"}, {"id", id}};
     auto wrong = std::exchange(calls, {});

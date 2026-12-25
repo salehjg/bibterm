@@ -459,6 +459,63 @@ TEST_CASE("cleaning up asks first, and moving leaves the old folder") {
     CHECK(t.ended);
 }
 
+TEST_CASE("deleting everything asks for a few words") {
+    Terminal t;
+    const std::string id = t.add("First", "A")["id"];
+    t.add("Second", "A");
+    t.start();
+    t.press("l", {});
+    t.press("n");  // a copy of a note on this machine
+    const fs::path copies = t.folder.path / "home" / ".local/state/bibterm/copies";
+    const std::string data = t.client->about()["data"];
+    CHECK(fs::exists(copies / data));
+    auto open = [&] {
+        t.press("", {Event::CtrlP});
+        return t.press("wipe", {kEnter});
+    };
+    const std::string page = open();
+    CHECK(has(page, "Wipe the library"));
+    CHECK(has(page, "there is none, so nothing can bring this back"));
+    CHECK(has(page, "1, with notes and old versions"));
+    CHECK(has(page, "Back up first"));
+    auto items = [&] { return t.client->call("data.info")["items"]; };
+    auto type = [&](const std::string& words) {
+        CHECK(has(t.press("Gl"), "This cannot be undone. To delete everything, type: delete 2 items"));
+        return t.press(words, {kEnter});
+    };
+    // Enter alone, a y or the wrong number are not enough, and Escape leaves.
+    CHECK(has(type(""), "nothing was deleted"));
+    CHECK(has(type("y"), "nothing was deleted. The words"));
+    CHECK(has(type("delete 3 items"), "nothing was deleted. The words"));
+    t.press("Gl", {});
+    t.press("delete 2 items", {kEscape});
+    CHECK(items() == 2);
+    CHECK(t.restarted.is_null());
+    // Not while something else is going on, such as the backup before it.
+    t.press("Gk", {kEnter});
+    t.hold = true;
+    t.press("safe", {kEnter});
+    CHECK(has(t.press("Gl"), "First let this finish: Backing up"));
+    t.hold = false;
+    t.finish_jobs();
+    CHECK(has(t.screen(), "from today. Backups stay"));
+
+    type("delete 2 items");
+    CHECK(t.restarted == t.connection);
+    CHECK(items() == 0);
+    CHECK_FALSE(fs::exists(copies / data));
+    t.client.reset();
+    t.start();
+    CHECK(has(t.screen(), "Everything was deleted. This library is empty now"));
+    CHECK_FALSE(has(t.screen(), "First"));
+    // If it was another program, this one starts again, too.
+    t.restarted = nullptr;
+    t.app->replaced();
+    CHECK(t.restarted == t.connection);
+    t.start();
+    CHECK(has(t.screen(), "Another program has deleted or replaced this library"));
+}
+
 TEST_CASE("a folder of PDFs") {
     Terminal t;
     t.add("Another item", "A");

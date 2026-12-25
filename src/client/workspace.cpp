@@ -166,4 +166,9 @@ void Workspace::remove(const json& copy) {
     fs::remove(info_path(copy));
 }
 
+void Workspace::remove_all(const std::string& data) {
+    const FileLock lock(folder_ / "lock");
+    if (is_slug(data)) fs::remove_all(folder_ / data);
+}
+
 }  // namespace bt

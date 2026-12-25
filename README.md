@@ -139,6 +139,10 @@ bibterm export DIR                               # a readable tree with a .bib f
 A backup has everything, including settings, types and history. Later ones only copy what is new. In `bibterm-tui`, all of
 this is under "Data and backups", and the top line reminds you if the last backup is more than a week old.
 
+`bibterm data wipe` deletes everything for good: items, files, the trash, collections, settings and the history. It first
+shows what there is, and you have to type words like `delete 14 items`. Backups stay. In `bibterm-tui`, press `Ctrl+P` and
+type `wipe`.
+
 ## Coming from Zotero or Papis
 
 ```

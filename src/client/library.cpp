@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include "client/display.hpp"
+#include "client/workspace.hpp"
 
 namespace bt {
 
@@ -47,6 +48,41 @@ json restore_into(Client& engine, const json& connection, const std::string& bac
     result["path"] = there["data"];
     result["problems"] = fresh.call("check")["problems"];
     return result;
+}
+
+static std::string count_of(size_t n, const std::string& thing) {
+    return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
+}
+
+Wipe before_wiping(Client& engine) {
+    const json there = engine.call("data.wipe"), info = engine.call("data.info"),
+               backup = engine.call("backup.status");
+    const size_t trashed = there["trashed"];
+    Wipe out{.lines = {}, .words = plain(there["confirm"]), .backup = backup_folder(engine)};
+    out.lines = {
+        {"Library", "on " + plain(info["machine"]) + ", " + plain(info["path"])},
+        {"Items", text(there["items"]) + (trashed ? ", " + text(trashed) + " of them in the trash" : "")},
+        {"Files", text(there["files"]) + ", with notes and old versions"},
+        {"And", count_of(there["collections"], "collection") + ", tags, searches, settings, history"}};
+    const Workspace workspace;
+    size_t edited = 0;
+    for (auto& copy : workspace.copies())
+        edited += copy["data"] == engine.about()["data"] && workspace.changed(copy);
+    if (edited)
+        out.lines.push_back({"Here", count_of(edited, "edited file") + " that " +
+                                         (edited == 1 ? "is" : "are") + " not uploaded yet"});
+    out.lines.push_back({"Backup", !backup.contains("time")
+                                       ? "there is none, so nothing can bring this back"
+                                       : "from " + last_backup(backup) + ". Backups stay"});
+    return out;
+}
+
+void wipe(Client& engine, const std::string& typed) {
+    const std::string data = plain(engine.about()["data"]);
+    const size_t start = typed.find_first_not_of(' ');
+    if (start == typed.npos) throw Error("invalid", "nothing was deleted");
+    engine.call("data.wipe", {{"confirm", typed.substr(start, typed.find_last_not_of(' ') + 1 - start)}});
+    Workspace().remove_all(data);
 }
 
 json check_data(Client& engine, bool repair, const std::string& backup) {

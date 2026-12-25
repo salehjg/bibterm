@@ -199,6 +199,7 @@ With `"stream": true`, messages without an ID arrive before the result:
 | `data.create` | `path`, `resume`: an unused library may be there already | The full `path`. An empty library in a new folder. It is not used yet |
 | `data.move` | `path`, `stream` | `path`, `used` as for `data.use`, `items`, `files`, and how many were `lost` before. All other clients have to connect again. With `stream`, messages `{"method": "progress", "params": {"text": "..."}}` arrive before the result |
 | `data.use` | `path` | `used`. From now on, for all clients of this machine. `false` if the client named the folder itself, and so has to name the other one from now on |
+| `data.wipe` | `confirm` | Without `confirm`, only what there is: `items`, how many of them are `trashed`, `files`, `collections`, and the text for `confirm`, such as `delete 14 items`. With exactly this text, all of it is deleted for good, also settings, types and the history. Let the user type it. Afterwards the `data` of `hello` is another one, and everybody has to connect again |
 | `work.status` | | How many items wait for `text`, `lookup` and `passages` |
 | `check` | `repair` | `items`, `files`, `problems` and `lost` contents |
 | `reindex` | | `true`. Builds the search index again |

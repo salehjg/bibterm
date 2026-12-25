@@ -140,6 +140,19 @@ for database in usb/backup/snapshots/*/bibterm.db; do damage "$database"; done
 HOME=$work/srv/third refused bibterm restore usb/backup
 has "$out" "damaged"
 
+step "backups of a library that was deleted stay, also if the next one goes to the same folder"
+export HOME=$work/srv/deleted
+bibterm add title="Before" > /dev/null
+bibterm backup usb/same --keep 1 > /dev/null
+echo "delete 1 item" | bibterm data wipe > /dev/null 2>&1
+bibterm add title="After" > /dev/null
+refused bibterm backup  # it is not known for this new library
+bibterm backup usb/same --keep 1 > /dev/null
+bibterm backup usb/same --keep 1 > /dev/null
+[ "$(snapshots usb/same)" = 2 ] || fail "not one of each"
+bibterm restore usb/same --snapshot "$(bibterm backup --list usb/same | head -1 | cut -d' ' -f1)" --into "$work/srv/again" > /dev/null
+has "$(bibterm --data "$work/srv/again" ls)" "Before"
+
 step "a backup that was killed at once can be repeated"
 mkdir usb/atonce
 touch usb/atonce/.bibterm-probe-abc usb/atonce/.bibterm-probe-abc.def

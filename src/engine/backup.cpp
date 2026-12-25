@@ -10,8 +10,7 @@
 
 namespace bt {
 
-// The contents that items refer to, now or at any time in their history.
-static std::set<std::string> contents(Database& db, bool history) {
+std::set<std::string> Engine::contents(Database& db, bool history) {
     std::set<std::string> out;
     auto row = db.sql.query(std::string("SELECT json FROM record WHERE kind = 'item'") +
                             (history ? " UNION ALL SELECT json FROM change WHERE kind = 'item'" : ""));
@@ -123,6 +122,7 @@ json Engine::restore(const fs::path& snapshot) {
         transaction.commit();
     }
     db_.sql.exec("DETACH backup");
+    know_identity();
     journal_.clear();  // another client may have started one in the meantime
     index_.rebuild();
     catch_up();

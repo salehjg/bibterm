@@ -21,6 +21,17 @@ void remember_backup_folder(Client& engine, const std::string& folder);
 json restore_into(Client& engine, const json& connection, const std::string& backup,
                   const std::string& snapshot, const std::string& path, const Backup::Progress& progress);
 
+// Deleting everything, which cannot be undone. This is what somebody has to see before: lines of a name and a
+// text, and the words that have to be typed. `backup` is the folder with the backups, if it is known.
+struct Wipe {
+    std::vector<std::pair<std::string, std::string>> lines;
+    std::string words, backup;
+};
+Wipe before_wiping(Client& engine);
+// The engine refuses if `typed` is not right. Also removes the copies on this machine. The connection cannot
+// be used any more after this.
+void wipe(Client& engine, const std::string& typed);
+
 // Checks everything, and repairs it if asked to; with a backup, damaged and missing files come from there.
 json check_data(Client& engine, bool repair, const std::string& backup = "");
 size_t left_over(const json& checked);        // problems that are not repaired

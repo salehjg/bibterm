@@ -1,6 +1,6 @@
 # bibterm: progress report
 
-Last updated: 2026-12-24. The design is in [PLAN.md](PLAN.md).
+Last updated: 2026-12-25. The design is in [PLAN.md](PLAN.md).
 
 **Status: M1 to M8 are done.** bibterm reads and identifies PDFs, works on one machine, over ssh and offline, has backup,
 restore and repair, answers questions from your library with a local LLM, takes over libraries from Zotero and Papis,
@@ -19,6 +19,24 @@ finds the works that cite an item, and has a full-screen frontend beside the com
 | M6 | Search by meaning, questions, summaries, tags | Done |
 | M7 | Migration from Zotero and Papis | Done |
 | M8 | Full-screen frontend in the terminal; works that cite an item | Done |
+
+## Deleting everything
+
+Asked for by the user: `bibterm data wipe`, and "Wipe the library" in the full-screen frontend. It shows what there is and
+wants words such as `delete 14 items`, which the engine checks.
+
+| Check | Result |
+|---|---|
+| Records, history, journal, files, texts, search index, passages, leftovers of repairs | Nothing of them is left in any file of the data folder |
+| Enter alone, `y`, another number, or an item added in the meantime | Refused, and nothing changes |
+| Killed at any moment, 24 times in each run | Each time everything is there, or nothing |
+| Three programs that write meanwhile | They are told to connect again. What they confirmed afterwards is all there |
+| A library with a damaged record | Can be deleted, too |
+| Restoring the backup into the empty library | Everything is back |
+| `backup --keep` into the folder of a deleted library | The old backups stay |
+
+A review found a mistake before it was in use: cleaning up again after a disk error would have removed files that were
+added in the meantime. Now it keeps what any item refers to, and a test holds that.
 
 ## Command palette, settings, data folder and backups
 

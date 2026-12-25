@@ -148,6 +148,7 @@ int main(int argc, char** argv) {
         };
         outside.busy = [&] { return queue.busy(); };
         App app(outside, connection, command);
+        const json data_id = client->about()["data"];
 
         std::thread([&] {
             for (;;) mailbox.put(app.perform(client, connection, queue.next()));
@@ -168,6 +169,7 @@ int main(int argc, char** argv) {
             for (;;) {
                 try {
                     if (!watching) watching = std::make_unique<Client>(connection);
+                    if (watching->about()["data"] != data_id) return mailbox.put([&] { app.replaced(); });
                     const json news = watching->call("changes.wait", seen);
                     if (!news["changes"].empty()) mailbox.put([&] { app.changed(); });
                     seen = {{"after", news["last"]}, {"timeout", 3600}};

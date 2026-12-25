@@ -49,7 +49,7 @@ static fs::path database_path(const fs::path& data) {
 Engine::Engine(const fs::path& data)
     : data_(prepare_folder(data)),
       in_use_(data_ / "lock", FileLock::shared),
-      opening_(std::in_place, data_ / "cache" / "lock"),
+      opening_(std::in_place, data_ / kOpening),
       db_(database_path(data_)),
       files_(data_ / "files"),
       documents_(files_, data_ / "cache"),
@@ -58,23 +58,37 @@ Engine::Engine(const fs::path& data)
       index_(data_ / "cache" / "search.db", db_, files_, documents_, passages_) {
     if (db_.last_change() == 0) {
         Transaction transaction(db_.sql);
-        for (auto& [kind, records] : default_records().items())
-            for (json record : records) {
-                record["created"] = now();
-                db_.put(kind, record, "bibterm");
-            }
+        add_defaults();
         transaction.commit();
     }
-    if (!db_.get("setting", kIdentity)) {
-        Transaction transaction(db_.sql);
-        db_.put("setting", {{"id", kIdentity}, {"data", new_id()}, {"created", now()}}, "bibterm");
-        transaction.commit();
-    }
+    know_identity();
+    finish_wipe();
     if (journal_.last_change() > db_.last_change())  // e.g. an old copy of the database was put here
         throw Error("damaged",
                     "the journal has changes that the database lacks; run: bibterm-engine rebuild");
     catch_up();
     opening_.reset();
+}
+
+void Engine::add_defaults() {
+    for (auto& [kind, records] : default_records().items())
+        for (json record : records) {
+            record["created"] = now();
+            db_.put(kind, record, "bibterm");
+        }
+}
+
+void Engine::set_identity(const std::string& identity) {
+    db_.put("setting", {{"id", kIdentity}, {"data", identity}, {"created", now()}}, "bibterm");
+}
+
+void Engine::know_identity() {
+    if (!db_.get("setting", kIdentity)) {
+        Transaction transaction(db_.sql);
+        set_identity(new_id());
+        transaction.commit();
+    }
+    opened_as_ = identity();
 }
 
 json Engine::rebuild(const fs::path& data) {
@@ -379,10 +393,12 @@ json Engine::history(const std::string& kind, const std::string& ref) {
 
 std::string Engine::identity() { return get("setting", kIdentity)["data"]; }
 
-void Engine::require_place() const {
-    // "unreachable" makes clients connect again, and then they get an engine for the new folder.
+// "unreachable" makes clients connect again, and then they get an engine for what is there now.
+void Engine::require_place() {
     if (fs::exists(data_ / kMoved))
         throw Error("unreachable", "the data folder has just been moved; try again");
+    if (identity() != opened_as_)
+        throw Error("unreachable", "everything in this library has just been deleted or replaced; try again");
 }
 
 json Engine::changes(int64_t after) {

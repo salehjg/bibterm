@@ -31,7 +31,7 @@ static void copy_content(const FileStore& from, const FileStore& to, const std::
     fs::copy_file(from.path(hash), to.path(hash), fs::copy_options::overwrite_existing);
 }
 
-static const std::string kUnfinished = ".moving-", kNote = "cache/moving.json", kMoveLock = "cache/move.lock";
+static const std::string kUnfinished = ".moving-", kNote = "cache/moving.json";
 
 bool Engine::has_unfinished() const { return fs::exists(data_ / kNote); }
 

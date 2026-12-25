@@ -113,6 +113,7 @@ void Documents::extract(const std::string& hash, const std::string& name, const 
     }
     fs::create_directories(text_path(hash).parent_path());
     write_file(text_path(hash), ::bt::text(text));
+    if (!files_.has(hash)) fs::remove(text_path(hash));  // everything was deleted in the meantime
 }
 
 }  // namespace bt

@@ -115,6 +115,10 @@ class Engine {
     // and nothing can be written there any more. `progress` stops it by returning false.
     using Progress = std::function<bool(size_t done, size_t all)>;
     json move(const fs::path& target, const Progress& progress);
+    // Deletes all records with their history, all files and what was made from them (wipe.cpp). Returns what
+    // is there, and does nothing else unless `confirm` is the text in "confirm" of that. Everybody else who
+    // uses the library has to connect again.
+    json wipe(const std::string& confirm);
     // Everything that can be set: {"name", "title", "help", "kind", "default", "value"}. See settings.cpp.
     json settings();
 
@@ -130,7 +134,8 @@ class Engine {
     Post post = http_post;
     std::chrono::milliseconds patience = std::chrono::seconds(30);  // for a lookup that somebody waits for
     std::string identity();                                         // of the data, wherever it is
-    std::string device = "unknown";                                 // recorded with every change
+    void require_place();            // throws if the data has moved, or if there is other data now
+    std::string device = "unknown";  // recorded with every change
 
   private:
     // Runs `change` as one transaction and brings the journal and the search index up to date.
@@ -177,8 +182,15 @@ class Engine {
     void remove_unfinished();
     void adopt_changes(Engine& from);  // those that are newer than what is here
     void finish_move(const fs::path& partial, const fs::path& target);
-    void require_place() const;  // throws if the data has moved
+    void add_defaults();
+    void set_identity(const std::string& identity);
+    void know_identity();  // gives it one if there is none
+    // The contents that items refer to, now or at any time in their history.
+    static std::set<std::string> contents(Database& db, bool history);
+    void remove_remains();  // of what was here before everything was deleted
+    void finish_wipe();     // that was killed
 
+    static constexpr const char *kMoveLock = "cache/move.lock", *kOpening = "cache/lock";
     fs::path data_;
     FileLock in_use_;                  // shared by all engines; a rebuild needs it alone
     std::optional<FileLock> opening_;  // held only while the constructor runs
@@ -188,6 +200,7 @@ class Engine {
     Journal journal_;
     Passages passages_;
     SearchIndex index_;
+    std::string opened_as_;  // the identity
 };
 
 }  // namespace bt

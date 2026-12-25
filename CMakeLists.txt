@@ -31,7 +31,7 @@ target_precompile_headers(bibterm_core PRIVATE <nlohmann/json.hpp>)  # only to c
 add_library(bibterm_engine_lib STATIC
     src/engine/defaults.cpp src/engine/settings.cpp src/engine/location.cpp src/engine/engine.cpp src/engine/files.cpp src/engine/import.cpp
     src/engine/http.cpp src/engine/lookup.cpp src/engine/openalex.cpp src/engine/ai.cpp src/engine/assistant.cpp
-    src/engine/backup.cpp src/engine/move.cpp src/engine/check.cpp src/engine/server.cpp)
+    src/engine/backup.cpp src/engine/move.cpp src/engine/wipe.cpp src/engine/check.cpp src/engine/server.cpp)
 target_link_libraries(bibterm_engine_lib PUBLIC bibterm_core PRIVATE httplib)
 target_precompile_headers(bibterm_engine_lib REUSE_FROM bibterm_core)
 set_source_files_properties(src/engine/http.cpp PROPERTIES COMPILE_DEFINITIONS

@@ -188,6 +188,7 @@ refused bibterm data use "$work"
 has "$out" "there is no bibterm data in"
 bibterm data new "$work/a second library" > /dev/null
 has "$(bibterm data)" "Items        0"
+bibterm config set lookup=off > /dev/null  # it has settings of its own
 echo "in the second library" > second.txt
 bibterm add second.txt title="Second" citekey=second > /dev/null
 out=$(bibterm data move "$work/a third place")
@@ -201,6 +202,36 @@ refused bibterm data use "$work/a second library"
 has "$out" "moved.json"
 has "$(bibterm data use "$folder")" "Items        $count"
 [ "$(bibterm --json data | sed -n 's/^ *"path": "\(.*\)",*$/\1/p')" = "$folder" ] || fail "not back in the first one"
+
+step "delete everything"
+bibterm data new "$work/to be deleted" > /dev/null
+bibterm config set lookup=off > /dev/null
+bibterm add second.txt title="Second" citekey=second --to A/B > /dev/null
+bibterm add title="Third" citekey=third > /dev/null
+bibterm rm third > /dev/null
+EDITOR=true bibterm open second > /dev/null 2>&1 || true
+bibterm backup "$work/kept" > /dev/null
+refused bibterm data wipe < /dev/null
+has "$out" "Items    2, 1 of them in the trash"
+has "$out" ", $work/to be deleted"
+has "$out" "Backup   from today. Backups stay"
+has "$out" "To delete all this, type: delete 2 items"
+has "$out" "nothing was deleted"
+echo "yes" > typed
+refused bibterm data wipe < typed
+has "$out" "nothing was deleted. The words for deleting everything here are: delete 2 items"
+has "$(bibterm data)" "Items        1"
+echo " delete 2 items " > typed
+out=$(bibterm data wipe < typed 2>&1)
+has "$out" "Everything was deleted. The library is empty now."
+has "$out" "bibterm restore '$work/kept'"
+has "$(bibterm data)" "Items        0"
+hasnt "$(bibterm coll ls)" "A"
+hasnt "$(bibterm ls is:trashed)" "Third"
+bibterm restore "$work/kept" > /dev/null
+has "$(bibterm ls)" "Second"
+has "$(bibterm check)" "all good"
+bibterm data use "$folder" > /dev/null
 
 step "export BibTeX"
 bibterm bib 'waskom2021 OR muller99' -o export.bib

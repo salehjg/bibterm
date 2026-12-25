@@ -92,7 +92,7 @@ json Backup::create(Client& client, size_t keep, bool verify, const Progress& pr
     sync_folder(folder_ / "snapshots");
     manifest["name"] = name;
     if (manifest["problems"].empty()) {
-        if (keep > 0) keep_newest(keep);
+        if (keep > 0) keep_newest(keep, manifest["data"]);
         client.call("backup.done", {{"last", manifest["last"]}});
     }
     return manifest;
@@ -113,16 +113,18 @@ void Backup::clean_interrupted() {
     for (auto& path : leftover) fs::remove_all(path);
 }
 
-// Removes all but the newest snapshots, and the contents that none of them needs.
-void Backup::keep_newest(size_t count) {
-    auto all = snapshots();
-    for (; all.size() > count; all.erase(all.begin())) {
-        const fs::path old = folder_ / "snapshots" / all[0]["name"].get<std::string>();
+// Removes all but the newest snapshots of this library, and the contents that none of them needs. Those of
+// another one stay: perhaps it was deleted, and this is all that is left of it.
+void Backup::keep_newest(size_t count, const std::string& data) {
+    auto own = snapshots();
+    std::erase_if(own, [&](auto& manifest) { return manifest.value("data", "") != data; });
+    for (; own.size() > count; own.erase(own.begin())) {
+        const fs::path old = folder_ / "snapshots" / own[0]["name"].get<std::string>();
         fs::remove(old / "manifest.json");  // from now on it does not count as complete
         fs::remove_all(old);
     }
     std::set<std::string> needed;
-    for (auto& manifest : all)
+    for (auto& manifest : snapshots())
         for (auto& file : manifest["files"]) needed.insert(file["hash"]);
     std::vector<fs::path> unused;
     for (auto& entry : fs::recursive_directory_iterator(folder_ / "files"))

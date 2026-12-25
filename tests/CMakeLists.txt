@@ -1,4 +1,4 @@
-add_executable(unit_tests unit.cpp documents.cpp assistant.cpp migrate.cpp protocol.cpp citations.cpp tui.cpp move.cpp)
+add_executable(unit_tests unit.cpp documents.cpp assistant.cpp migrate.cpp protocol.cpp citations.cpp tui.cpp move.cpp wipe.cpp)
 target_compile_definitions(unit_tests PRIVATE BIBTERM_SOURCE="${PROJECT_SOURCE_DIR}")
 add_executable(fake_server fake_server.cpp)
 target_link_libraries(unit_tests PRIVATE bibterm_engine_lib bibterm_tui_lib doctest httplib)

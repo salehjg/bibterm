@@ -1,6 +1,6 @@
 #pragma once
 // Copies of files that are being edited on this machine. They wait here until the engine can be reached, and
-// a changed copy is never replaced or removed.
+// a changed copy is never replaced or removed, unless its whole library is.
 
 #include "client/client.hpp"
 
@@ -33,7 +33,8 @@ class Workspace {
 
     // Uploads the copy as a new version. True if the file has a conflict now.
     bool upload(Client& client, json& copy);
-    void remove(const json& copy);  // only if it is not changed
+    void remove(const json& copy);             // only if it is not changed
+    void remove_all(const std::string& data);  // also changed ones
 
   private:
     fs::path info_path(const json& copy) const;

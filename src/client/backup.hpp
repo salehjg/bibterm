@@ -31,7 +31,7 @@ class Backup {
   private:
     fs::path content(const std::string& hash) const { return folder_ / "files" / hash.substr(0, 2) / hash; }
     void clean_interrupted();
-    void keep_newest(size_t count);
+    void keep_newest(size_t count, const std::string& data);
 
     fs::path folder_;
 };

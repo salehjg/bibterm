@@ -201,6 +201,24 @@ static void move_data(const std::string& path) {
     follow(saved_connection(), next);
 }
 
+// What is typed is read from the input, so a script has to say it, too.
+static void wipe_data() {
+    const Wipe there = before_wiping(engine());
+    std::ostream& out = as_json ? std::cerr : std::cout;
+    out << bold("This deletes everything in the library, and cannot be undone.") << "\n";
+    for (auto& [name, value] : there.lines)
+        out << "  " << name << std::string(9 - name.size(), ' ') << value << "\n";
+    std::cerr << "To delete all this, type: " << there.words << "\n> ";
+    std::string typed;
+    std::getline(std::cin, typed);
+    wipe(engine(), typed);
+    disconnect();
+    if (!readable({{"deleted", true}})) return;
+    std::cout << "Everything was deleted. The library is empty now.\n";
+    if (!there.backup.empty())
+        std::cout << "To get it back from the backup: bibterm restore '" << there.backup << "'\n";
+}
+
 void add_maintenance_commands(CLI::App& app) {
     static std::string path;
     auto* data = app.add_subcommand("data", "Where the data is, how large it is, and when it was backed up")
@@ -223,6 +241,11 @@ void add_maintenance_commands(CLI::App& app) {
         engine().call("data.create", {{"path", engine_path(path)}});
         use_data(path);
     });
+
+    data->add_subcommand("wipe",
+                         "Delete everything: all items, files, collections, the trash and settings. "
+                         "First shows what there is, and asks you to type a few words")
+        ->callback(wipe_data);
 
     static std::string folder, snapshot;
     static bool flag, verify, list;

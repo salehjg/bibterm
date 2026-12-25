@@ -3,7 +3,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 
-#include <chrono>
 #include <fstream>
 #include <vector>
 
@@ -54,9 +53,10 @@ std::string FileStore::Writer::finish() {
     return hash;
 }
 
-FileStore::Unused FileStore::unused(const std::set<std::string>& used, bool remove) {
+FileStore::Unused FileStore::unused(const std::set<std::string>& used, bool remove,
+                                    std::chrono::hours new_for) {
     const FileLock lock(folder_ / "lock");  // so that no content comes back between looking and removing
-    const auto yesterday = fs::file_time_type::clock::now() - std::chrono::hours(24);
+    const auto old = fs::file_time_type::clock::now() - new_for;
     Unused out;
     std::vector<fs::path> found;
     for (auto& entry : fs::recursive_directory_iterator(folder_)) {
@@ -66,7 +66,7 @@ FileStore::Unused FileStore::unused(const std::set<std::string>& used, bool remo
             continue;
         const auto time = entry.last_write_time(gone);
         const uintmax_t size = entry.file_size(gone);
-        if (gone || time > yesterday) continue;
+        if (gone || (new_for.count() > 0 && time > old)) continue;
         ++out.count;
         out.bytes += size;
         found.push_back(file);

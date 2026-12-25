@@ -336,6 +336,7 @@ can do, a GUI can do too.
 | AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.summary`, `ai.tags`, `ai.status` |
 | What still waits to be read or looked up | `work.status` |
 | Settings in words; the data folder: where it is, a new one, another one | `setting.list`, `data.info`, `data.create`, `data.use`, `data.move` |
+| Deleting everything, in two steps | `data.wipe` |
 | Maintenance | `snapshot.get`, `snapshot.restore`, `blob.missing`, `backup.check`, `backup.done`, `backup.status`, `check`, `reindex`, `prune` |
 
 - **Live updates** use the change sequence from section 4. A client asks for changes after the last
@@ -628,6 +629,17 @@ removed content is refused with the reason.
 `bibterm export DIR` writes a tree that other programs can read: a folder for each item, named by its citation key,
 and all items as one `.bib` and one `.json` file.
 
+**Deleting everything** (`bibterm data wipe`) removes all records with their history, the journal, all files, and what
+was made from them. It cannot be undone, so it takes two steps: the engine says what there is, and deletes it only if it
+gets the matching words back, such as `delete 14 items`. They have the number of items in them, so they are no use
+for another library, or if something was added in the meantime.
+
+- **It has either happened or not.** The database is emptied in one step. What is left on the disk after an
+  interruption is removed when the library is opened the next time.
+- **The data gets a new identity.** Whoever has it open is told to connect again, and neither copies of files nor
+  backups of the old library are taken for the new one. `backup --keep` counts only snapshots of the same library.
+- **Backups stay**, and also the folder that was left behind by an earlier move.
+
 ### Moving from server1 to server2
 
 ```
@@ -760,7 +772,7 @@ bibterm count tag|type|year|field...    QUERY
 bibterm sync | status                   --clean
 bibterm versions | resolve ITEM FILE    --pick ID | --keep-both | --merge PATH
 bibterm lib | coll | type | saved | config   ls, add, edit, rm
-bibterm data                            use DIR | new DIR | move DIR
+bibterm data                            use DIR | new DIR | move DIR | wipe
 bibterm bib QUERY -o refs.bib           --csl
 bibterm ai search | ask QUESTION        --in QUERY
 bibterm ai summary | tags ITEM          --save

@@ -139,27 +139,28 @@ bool Settings::act(Action action) {
 // ---------- Pages ----------
 
 void Page::load() {
-    app_.work("page", [self = std::static_pointer_cast<Page>(shared_from_this())](Client& client) -> Done {
-        const Lines lines = self->lines_(client);
-        return [self, lines] {
-            std::vector<Row> rows;
-            self->runs_.clear();
-            for (auto& line : lines) {
-                const std::string id = std::to_string(rows.size()) + " " + line.name;
-                rows.push_back({id,
-                                (line.run ? "→ " : "  ") + padded(line.name, 30) + line.help,
-                                "",
-                                {{"name", line.name}, {"help", line.help}}});
-                if (line.run) self->runs_[id] = line.run;
-            }
-            self->show_matching(rows);
-            // The first time, the cursor is where something can be done.
-            const auto way =
-                std::ranges::find_if(rows, [&](auto& row) { return self->runs_.contains(row.id); });
-            if (std::exchange(self->first_, false) && way != rows.end())
-                self->move_to(static_cast<size_t>(way - rows.begin()));
-        };
-    });
+    app_.work("page " + title_,
+              [self = std::static_pointer_cast<Page>(shared_from_this())](Client& client) -> Done {
+                  const Lines lines = self->lines_(client);
+                  return [self, lines] {
+                      std::vector<Row> rows;
+                      self->runs_.clear();
+                      for (auto& line : lines) {
+                          const std::string id = std::to_string(rows.size()) + " " + line.name;
+                          rows.push_back({id,
+                                          (line.run ? "→ " : "  ") + padded(line.name, 30) + line.help,
+                                          "",
+                                          {{"name", line.name}, {"help", line.help}}});
+                          if (line.run) self->runs_[id] = line.run;
+                      }
+                      self->show_matching(rows);
+                      // The first time, the cursor is where something can be done.
+                      const auto way =
+                          std::ranges::find_if(rows, [&](auto& row) { return self->runs_.contains(row.id); });
+                      if (std::exchange(self->first_, false) && way != rows.end())
+                          self->move_to(static_cast<size_t>(way - rows.begin()));
+                  };
+              });
 }
 
 Elements Page::details() const {
