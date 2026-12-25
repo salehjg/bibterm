@@ -317,7 +317,7 @@ an empty library.
 2. **AI search:** designed as keyword and meaning search combined, with answers that cite pages.
 3. **Access:** settled. ssh handles it, and the engine has no users or passwords.
 4. **License:** settled. AGPL-3.0, because the project is open source and MuPDF uses it.
-5. **Name:** settled. bibterm, formerly "zoterm". The project folder keeps its old name.
+5. **Name:** settled. bibterm, formerly "zoterm". The project folder has the new name too.
 6. **Platform and connection:** settled. Linux first, other systems later. ssh stdin/stdout is the default.
 7. **Any frontend:** the engine now covers everything a GUI needs, including page images, live updates
    and background jobs. The CLI is limited to the same public protocol.

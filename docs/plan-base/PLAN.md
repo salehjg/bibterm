@@ -3,8 +3,7 @@
 A bibliography and file manager with a separate engine and frontends. The engine lives with your
 files, usually on a server. Clients on any number of machines reach it through ssh.
 
-The project folder is still called `zoterm`, an earlier working name. Status is tracked in
-[PROGRESS.md](PROGRESS.md).
+Status is tracked in [PROGRESS.md](PROGRESS.md).
 
 ## 1. Goals and limits
 
