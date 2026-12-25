@@ -205,33 +205,26 @@ TEST_CASE("works that cite an item are searched, marked and added") {
     Terminal t;
     const json item = t.add("The cited one", "HPC/GPU", {{"doi", "10.1000/cited"}});
     t.start();
-    CHECK(has(t.press("jjl"), "HPC/GPU, by date added, newest first  1/1"));
+    CHECK(has(t.press("jjl"), "1/1  HPC/GPU, by date added, newest first"));
     std::string screen = t.press("c");
-    CHECK(has(screen, "Works that cite anoncited, by date, newest first  1/250"));
-    CHECK(has(screen, "van Test (2026) Work 0 about solvers"));
+    CHECK(has(screen, "1/250  Works that cite The cited one, by date, newest first"));
+    CHECK(has(screen, "Work 0 about solvers"));
     CHECK(has(screen, "All about solvers solvers"));  // the details
     t.press("G");
     CHECK(t.app->list().rows().size() == 200);  // the next page came by itself
-    // Marks from two searches are added together.
-    t.press("g/solvers", {kEnter});
-    t.press(" ");
-    screen = t.press("/graphs", {kEnter, Event::Character(' ')});
-    CHECK(has(screen, "● 2"));
-    screen = t.press("a");
-    CHECK(has(screen, "Added 2 of 2 to HPC/GPU"));
-    CHECK(t.app->list().marked() == 0);
-    CHECK_FALSE(has(screen, "Work 1 about graphs"));
-    screen = t.press("", {kEscape});
-    CHECK(has(screen, "1/248"));
     t.press("sj", {kEnter});
     CHECK(has(t.screen(), "by citations, most cited first"));
     CHECK(t.app->list().current()->data["cited"] == 249);
     t.press("oy");
     CHECK(t.shown == std::vector<std::string>{"https://example.org/249"});
-    CHECK(has(t.press("h"), "HPC/GPU, by date added, newest first  "));
-    CHECK(t.app->list().rows().size() == 3);
+    // Marks from two searches are added together, and then this is back at the items.
+    t.press("sg", {kEnter});
+    t.press("/solvers", {kEnter, Event::Character(' ')});
+    CHECK(has(t.press("/graphs", {kEnter, Event::Character(' ')}), "● 2"));
+    CHECK(has(t.press("a"), "Added 2 works to HPC/GPU"));
+    CHECK(has(t.screen(), "/3  HPC/GPU, by date added, newest first"));
+    CHECK(json(t.app->list().current()->id) == item["id"]);
     // They are left out the next time, but not in another collection, where they are not added twice.
-    t.press("/title:cited", {kEnter});
     CHECK(has(t.press("c"), "2 here already"));
     t.add("Another", "Other");
     t.change("item", item["id"],
@@ -239,14 +232,89 @@ TEST_CASE("works that cite an item are searched, marked and added") {
                            {"add", t.client->call("collection.find", {{"path", "Other"}})["id"]}}}));
     t.start();
     screen = t.press("jjjl/title:cited", {kEnter, Event::c});
-    CHECK(has(screen, "in the library, cited by 0"));
+    CHECK(has(screen, "✓ cited by 0"));
     t.press("a");
     CHECK(t.client->call("item.search", {{"query", ""}})["total"] == 4);
     CHECK(t.client->call("item.search", {{"query", "in:Other"}})["total"] == 3);
-    CHECK(has(t.press("hC"), "nothing here"));  // it cites nothing
+    t.press("/title:cited", {kEnter});
+    CHECK(has(t.press("C"), "nothing here"));  // it cites nothing
 
     t.server.key = "changed";
     CHECK(has(t.press("hc"), "OpenAlex does not accept the key"));
+}
+
+TEST_CASE("from works that cite an item to those that cite them, and so on") {
+    Terminal t;
+    t.add("The cited one", "HPC", {{"doi", "10.1000/cited"}});
+    t.start();
+    t.press("jlcjj");
+    const std::string second = t.app->list().current()->id;
+    t.press(" ");  // marked in the first list
+    t.press("k");
+    CHECK(t.app->list().current()->id == second);
+    CHECK(has(t.press("c"), "1/7  Level 2: works that cite Work 2 about weather"));
+    CHECK(has(t.screen(), "Citing W1002, number 0"));
+    CHECK(has(t.press("jc"), "1/7  Level 3: works that cite Citing W1002, number 1"));
+    CHECK(has(t.press("C"), "1/2  Level 4: works cited by Citing W10021, number 0"));
+    CHECK(has(t.screen(), "Cited by W100210, number 1"));
+    // Back with the same key as everywhere, to the same line, with the marks.
+    CHECK(has(t.press("h"), "Level 3"));
+    CHECK(has(t.press("", {Event::ArrowLeft}), "2/7  Level 2"));
+    CHECK(has(t.press("h"), "3/250  ● 1  Works that cite The cited one"));
+    // Only what is marked in the present list is added, and all lists are closed.
+    t.press("cjc  ");
+    CHECK(t.app->list().marked() == 2);
+    const std::string screen = t.press("a");
+    CHECK(has(screen, "Added 2 works to HPC"));
+    CHECK(has(screen, "/3  HPC, by date added"));
+    const json now = t.client->call("item.search", {{"query", "in:HPC"}, {"sort", "title"}});
+    CHECK(now["items"][0]["fields"]["title"] == "Citing W10021, number 0");
+    CHECK(now["items"][1]["fields"]["title"] == "Citing W10021, number 1");
+    CHECK(now["items"][0]["collections"].size() == 1);
+    // While it is added, it says what is left behind.
+    t.press("/title:cited", {kEnter, Event::c});
+    t.press(" ");
+    t.press("c");
+    t.hold = true;
+    CHECK(has(t.press("a"), "Adding 1 work … What was marked in the lists before (1) is not added"));
+}
+
+TEST_CASE("title, year, authors and type have their own places and styles") {
+    Terminal t;
+    t.add("A title", "A",
+          {{"date", "2020-05"}, {"author", {"Müller, Félix", "{The Group}", "de Vries, An", "Doe, J."}}});
+    t.add("中文标题很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长很长",
+          "A");
+    t.start();
+    t.press("ls/title", {kEnter, kEnter, Event::j});  // the cursor is on the other one
+    for (const int width : {80, 120, 200}) {
+        INFO(width);
+        t.screen(width);
+        auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(width), ftxui::Dimension::Fixed(30));
+        ftxui::Render(screen, t.app->draw(width, 30));
+        std::string row;  // without the cursor
+        for (int x = 0; x < width; ++x) row += (screen.PixelAt(x, 2).character + " ")[0];
+        const int side = std::min(width / 3, 32) + 3, year = static_cast<int>(row.find("2020")),
+                  authors = year + 6;
+        const int type = static_cast<int>(row.rfind("other"));
+        REQUIRE(year > side);
+        CHECK(type > authors);
+        const ftxui::Pixel &a = screen.PixelAt(side, 2), &b = screen.PixelAt(year, 2),
+                           &c = screen.PixelAt(authors, 2), &d = screen.PixelAt(type, 2);
+        CHECK(a.character == "A");
+        CHECK(c.character == "M");
+        CHECK((a.bold && !b.bold && !c.bold && !d.bold));
+        CHECK((c.italic && !a.italic && !b.italic && !d.italic));
+        CHECK(a.foreground_color == ftxui::Color(ftxui::Color::Default));  // and not that of the frame
+        CHECK(b.foreground_color == ftxui::Color(ftxui::Color::Cyan));
+        CHECK(c.foreground_color == ftxui::Color(ftxui::Color::Green));
+        CHECK(d.foreground_color == ftxui::Color(ftxui::Color::Magenta));
+        CHECK(screen.PixelAt(width - 1, 3).character == "│");  // nothing is pushed over the edge
+        CHECK(screen.PixelAt(width - 1, 2).character == "│");
+    }
+    const json item = t.app->list().rows()[0].data;
+    CHECK(one_line(item) == "A title · 2020 · Müller, The Group, de Vries et al. · other");
+    CHECK(one_line({{"fields", json::object()}}) == "(no title)");
 }
 
 TEST_CASE("items are changed with the keyboard") {
@@ -323,16 +391,17 @@ TEST_CASE("every list can be sorted in all its ways") {
     t.start();
     auto first = [&](const std::string& way) {
         t.press("s/" + way, {kEnter, kEnter});
-        return t.app->list().rows()[0].text;
+        const Row& row = t.app->list().rows()[0];
+        return row.head ? row.head->title : row.text;
     };
     t.press("l");
-    CHECK(first("title") == "Müller (1999) Ant");
-    CHECK(first("title") == "Li (2001) Zebra");  // the same again reverses
+    CHECK(first("title") == "Ant");
+    CHECK(first("title") == "Zebra");  // the same again reverses
     CHECK(has(t.screen(), "by title, Z to A"));
-    CHECK(first("author") == "Li (2001) Zebra");
-    CHECK(first("year") == "Li (2001) Zebra");
-    CHECK(first("year") == "Müller (1999) Ant");
-    CHECK(first("journal") == "Li (2001) Zebra");
+    CHECK(first("author") == "Zebra");
+    CHECK(first("year") == "Zebra");
+    CHECK(first("year") == "Ant");
+    CHECK(first("journal") == "Zebra");
     CHECK(has(t.press("s"), "now: by journal, A to Z"));
     t.press("h/zebra", {kEnter});
     t.press("f");
@@ -341,8 +410,8 @@ TEST_CASE("every list can be sorted in all its ways") {
     CHECK(first("size") == "b.txt");
     CHECK(first("size") == "a.txt");
     t.press("hc");
-    CHECK(first("author") == "Li (2018) Work 201 about solvers");
-    CHECK(first("title") == "van Test (2026) Work 0 about solvers");
+    CHECK(first("author") == "Work 201 about solvers");
+    CHECK(first("title") == "Work 0 about solvers");
     CHECK(has(t.press("hhs"), "does nothing here"));  // the collections are a tree
 }
 

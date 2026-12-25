@@ -78,6 +78,12 @@ json record_of(const json& work) {
     return record;
 }
 
+// "https://openalex.org/W5" -> "W5"
+std::string id_of(const json& work) {
+    const std::string id = text_at(work, "id");
+    return id.substr(id.rfind('/') + 1);
+}
+
 // Commas and other signs have a meaning in their filters.
 std::string words_only(const std::string& text) {
     std::string out;
@@ -133,10 +139,6 @@ std::string OpenAlex::find(const json& item) {
     if (const std::string eprint = text_at(fields, "eprint"); !eprint.empty())
         if (const auto arxiv = Lookup::recognize(eprint)) ids.push_back("doi:" + *arxiv);
     if (const std::string pmid = text_at(fields, "pmid"); !pmid.empty()) ids.push_back("pmid:" + pmid);
-    auto id_of = [](const json& work) {
-        const std::string id = text_at(work, "id");
-        return id.substr(id.rfind('/') + 1);
-    };
     for (auto& id : ids)
         if (const json work = get("/" + url_encoded(id) + "?select=id"); !work.is_null()) return id_of(work);
 
@@ -215,12 +217,13 @@ json OpenAlex::citations(const std::string& id, const json& wanted) {
             (query.empty() ? "" : ",title_and_abstract.search:" + url_encoded(words_only(query))) +
             "&sort=" + columns.at(column) + (sort.starts_with('-') ? ":desc" : ":asc") +
             "&per_page=" + std::to_string(limit) + "&cursor=" + url_encoded(cursor) +
-            "&select=doi,title,publication_date,type,authorships,primary_location,locations,biblio,"
+            "&select=id,doi,title,publication_date,type,authorships,primary_location,locations,biblio,"
             "cited_by_count,abstract_inverted_index");
     json out{{"total", part(answer, "meta").value("count", 0)}, {"works", json::array()}};
     for (auto& work : part(answer, "results")) {
         const json record = record_of(work);
         out["works"].push_back({{"id", record["fields"].value("doi", "")},
+                                {"openalex", id_of(work)},
                                 {"record", record},
                                 {"cited", work.value("cited_by_count", 0)}});
     }

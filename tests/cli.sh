@@ -127,7 +127,7 @@ refused bibterm config set key-file=/home/me/key
 step "PDFs are read in the background, and can be searched"
 bibterm config set lookup=off > /dev/null  # tests do not need the internet
 make_pdf paper.pdf "A Study of Wombats in the Wild" "Wombats produce cubes. Nobody expected that from an animal of this size."
-has "$(bibterm add paper.pdf --tag animals)" "anonstudy  A Study of Wombats in the Wild"
+has "$(bibterm add paper.pdf --tag animals)" "A Study of Wombats in the Wild · other  anonstudy"
 has "$(bibterm add paper.pdf)" "Already there"
 has "$(bibterm add paper.pdf --again)" "anonstudya"
 has "$(bibterm duplicates)" "anonstudya"

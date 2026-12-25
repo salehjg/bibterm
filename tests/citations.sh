@@ -21,7 +21,7 @@ refused bibterm citing cited
 has "$out" "OPENALEX_API_KEY"
 export OPENALEX_API_KEY=my-secret
 out=$(bibterm citing cited --limit 120 < /dev/null)
-has "$out" " 120. van Test (2022) Work 119 about weather"
+has "$out" " 120. Work 119 about weather · 2022 · van Test · journal article"
 has "$out" "120 shown of 250"
 has "$(bibterm references cited < /dev/null)" "0 shown of 0"
 
@@ -29,7 +29,7 @@ step "add some to a collection, and they are left out from then on"
 has "$(bibterm citing cited solvers --to HPC/New --limit 3 --all)" "Work 6 about solvers"
 [ "$(bibterm --json ls in:HPC/New | grep -c '"citekey"')" = 3 ] || fail "not three items"
 out=$(bibterm citing cited solvers --to HPC --limit 2 < /dev/null)
-has "$out" "   1. van Test (2026) Work 9 about solvers"
+has "$out" "   1. Work 9 about solvers · 2026 · van Test"
 has "$out" "left out 3 that are here already"
 has "$(bibterm citing cited solvers --to Else --limit 2 < /dev/null)" "in the library as"
 bibterm citing cited solvers --to Else --limit 2 --all > /dev/null
@@ -37,7 +37,7 @@ bibterm citing cited solvers --to Else --limit 2 --all > /dev/null
 has "$(bibterm coll ls)" "Else  2"
 
 step "sort them"
-has "$(bibterm citing cited --sort author --limit 1 < /dev/null)" "1. Li (20"
+has "$(bibterm citing cited --sort author --limit 1 < /dev/null)" "· Li ·"
 has "$(bibterm ls --sort=-title | head -1)" "Work"
 
 step "an item without files opens its web page"

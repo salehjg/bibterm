@@ -87,8 +87,8 @@ Collections on the left, items on the right, their details below. The same keys 
 | `l` or Enter, `h` | Go in, go back. An item without files opens its web page |
 | `/` | Search |
 | `Space`, `v` | Mark a line, mark all |
-| `a` | Add here: a DOI or file, or the marked works |
-| `c`, `C` | Works that cite this item, or that it cites |
+| `a` | Add here: a DOI or file, or the works marked in this list, which also goes back to the items |
+| `c`, `C` | Works that cite this item, or that it cites; the same again on any of these works, as deep as you like |
 | `s` | Sort: by author, title, year, journal and more; the same again reverses |
 | `f` | The files of an item, also to attach some |
 | `o` `n` `e` `t` | Open the file, write a note, edit the fields, change tags |

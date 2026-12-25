@@ -782,6 +782,12 @@ list and adds only what is special about it:
 | Works that cite an item, or that it cites | Add the marked ones here, open the web page |
 | Choosing a collection or an order; suggestions; the help | Take the current line |
 
+- **Every item looks the same everywhere:** title, year, authors and type, in this order and in columns, each in its own
+  colour, the title bold and the authors italic. The commands print them in the same order and colours. A terminal
+  cannot change the size of letters.
+- **Citations go as deep as one likes.** `c` or `C` on any work lists the works that cite it, or that it cites, even if
+  it is not in the library. `h` goes back one level, to the same line and with the marks. `a` adds what is marked in
+  the present list and goes back to the items.
 - **Every list can be sorted.** `s` shows all the ways, and the same one again reverses it. Accents and capitals make no
   difference, and entries without the value come last. OpenAlex cannot sort by author or journal, so the engine does
   it with the 1,000 newest works and says so if there are more.

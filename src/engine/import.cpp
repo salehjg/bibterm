@@ -150,28 +150,34 @@ json Engine::duplicates() {
 
 // ---------- Citations ----------
 
-json Engine::citations(const std::string& ref, const json& wanted) {
-    const json item = get("item", ref);
-    std::string library = item["library"], collection = wanted.value("collection", "");
+json Engine::citations(const json& wanted) {
+    // Either of an item, or of a work from an earlier list, which need not be in any library.
+    std::string work = wanted.value("openalex", ""), collection = wanted.value("collection", "");
+    if (!work.empty() &&
+        (work[0] != 'W' || work.size() < 2 || work.find_first_not_of("0123456789", 1) != work.npos))
+        throw Error("invalid", "not an ID of OpenAlex: " + work);
+    const json item = work.empty() ? get("item", wanted.at("id")) : json();
+    std::string library = work.empty() ? item["library"].get<std::string>() : wanted.value("library", "main");
     std::vector<std::string> here;
     if (!collection.empty()) {
         library = get("collection", collection)["library"];
         here = with_children(collection);
     }
     OpenAlex service(fetch, wanted.value("key", ""), db_.setting("openalex_url"));
-    json out = service.citations(service.find(item), wanted);
+    if (work.empty()) work = service.find(item);
+    json out = service.citations(work, wanted);
     const auto known = known_works(library);
     json works = json::array();
-    for (auto& work : out["works"]) {
-        if (const auto same = known(work["record"])) {
+    for (auto& found : out["works"]) {
+        if (const auto same = known(found["record"])) {
             const json& places = (*same)["collections"];
             if (collection.empty() || std::ranges::any_of(here, [&](auto& id) {
                     return std::find(places.begin(), places.end(), id) != places.end();
                 }))
                 continue;
-            work["item"] = {{"id", (*same)["id"]}, {"citekey", (*same)["citekey"]}};
+            found["item"] = {{"id", (*same)["id"]}, {"citekey", (*same)["citekey"]}};
         }
-        works.push_back(work);
+        works.push_back(found);
     }
     out["left_out"] = out["works"].size() - works.size();
     out["works"] = works;

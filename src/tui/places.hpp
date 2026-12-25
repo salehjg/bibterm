@@ -31,8 +31,8 @@ class Items : public List {
     bool act(Action action) override;
     ftxui::Elements details() const override;
     std::vector<Order> orders() const override;
-    void restart();  // for another place
-
+    void restart();   // for another place
+    void show_all();  // without a search; the cursor stays where it is
   private:
     json wanted() const;
     void fetch(size_t from, size_t count, bool to_the_end = false);
@@ -59,10 +59,17 @@ class Files : public List {
     json item_;
 };
 
-// Works that cite an item, or that it cites. Those that the present collection has already are left out.
+// An item, or a work that is not in the library.
+struct Subject {
+    std::string title;
+    json wanted;  // for item.citations: {"id": ...} or {"openalex": ...}
+};
+
+// Works that cite one of these, or that it cites. Those that the present collection has already are left out.
+// From each of them it goes on to the works that cite it, as deep as one likes.
 class Works : public List {
   public:
-    Works(App& app, const json& item, const std::string& direction);
+    Works(App& app, Subject subject, const std::string& direction, const Place& place, int depth = 1);
     std::string title() const override;
     std::vector<Action> actions() const override;
     void load() override;
@@ -75,9 +82,10 @@ class Works : public List {
   private:
     void add();
 
-    json item_;
+    Subject subject_;
     std::string direction_;
     Place place_;  // where works are added
+    int depth_;
     bool loading_ = false;
     size_t left_out_ = 0;
     bool partial_ = false;              // not all of them could be sorted

@@ -156,7 +156,7 @@ These take `hash` and `name` of a file. Pages start at 1. A `box` is left, top, 
 |---|---|---|
 | `item.import` | `source`: `{"file": {"hash", "name"}}` or `{"id": DOI, arXiv ID or ISBN}`; `defaults`: a record; `again` | `status` and `item` |
 | `item.lookup` | `id` | `status` and `item` |
-| `item.citations` | `id`, `direction`: `citing` or `cited`, `query`, `sort`: `date`, `cited`, `title`, `author` or `journal`, `limit`, `cursor`, `collection`, `key` | `total`, `works`, `left_out`, and `cursor` for the next page |
+| `item.citations` | `id` of an item, or `openalex` of a work from such a list; `direction`: `citing` or `cited`, `query`, `sort`: `date`, `cited`, `title`, `author` or `journal`, `limit`, `cursor`, `collection`, `key` | `total`, `works`, `left_out`, and `cursor` for the next page |
 | `item.accept` | `id`, `suggestion`: its ID, or empty for "none of them" | The item |
 | `bibtex.import` | `text`, `defaults` | `added` citation keys and `problems` |
 | `bibtex.export` | `query` | Text |
@@ -167,7 +167,7 @@ engine repeats it later), `exists`, `attached` (the file was added to an item th
 lookup). An item that `exists` still gets the collections and tags in `defaults`.
 
 **`item.citations`** asks openalex.org for works that cite an item, or that it cites. What the `collection` has already
-is `left_out`; without one, what the library has. Each work has an `id` (its DOI, or empty), a `record`, the number of
+is `left_out`; without one, what the library has. Each work has an `id` (its DOI, or empty), its ID at `openalex`, a `record`, the number of
 times it is `cited`, and an `item` if it is elsewhere in the library. By `author` or `journal`, all works come at once,
 but if there are more than 1,000, only the newest; then `partial` is true. To add one, give it to `item.import` as the
 `source`. The `key` for OpenAlex is optional and not stored.

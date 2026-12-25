@@ -25,10 +25,8 @@ void print_suggestions(const json& item) {
     const std::string status = plain(item["lookup"]["status"]), key = plain(item["citekey"]);
     int number = 0;
     for (auto& s : item["lookup"]["suggestions"]) {
-        const std::string date = plain(s.value("date", json()));
-        std::cout << "  " << ++number << ". " << plain(s.value("title", json())) << "\n     "
-                  << plain(s.value("author", json())) << (date.empty() ? "" : " (" + date.substr(0, 4) + ")")
-                  << "  " << plain(s["id"]) << "\n";
+        std::cout << "  " << ++number << ". " << colored(headline({{"fields", s}, {"type", s["type"]}}))
+                  << "\n     " << plain(s["id"]) << "\n";
     }
     std::cout << (status == "retry" ? "  A service did not answer. This is tried again in the background.\n"
                   : number ? "  If one of these is right: bibterm accept " + key +
@@ -161,7 +159,7 @@ void show_citations(const CitationOptions& o) {
     if (readable(works)) {
         size_t number = 0;
         for (auto& work : works)
-            std::cout << std::setw(4) << ++number << ". " << bold(headline(work["record"])) << "\n      "
+            std::cout << std::setw(4) << ++number << ". " << colored(headline(work["record"])) << "\n      "
                       << work_details(work) << "\n";
         std::cout << works.size() << " shown of " << citations.total;
         if (citations.partial) std::cout << ", sorted from the newest 1,000";

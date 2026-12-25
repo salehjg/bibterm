@@ -41,6 +41,17 @@ nothing else worked in the meantime.
 | 1,795 works that cite a paper, by author, from the real OpenAlex | 13 s, and a remark that only the newest 1,000 are sorted. 27 works: at once |
 | Enter, `→` or `o` on an item without files | Opens its DOI, arXiv page or address. Only web addresses are ever opened |
 
+**Citations of citations, and one look for all items** (asked for by the user):
+
+| Check | Result |
+|---|---|
+| `c` on works that are not in the library, four levels deep, in both directions, also with the real OpenAlex | Each level shows the right works. `h` returns to the same line with the marks |
+| Adding from level 3 | Only what is marked there; all lists are closed, and the new items are at the top |
+| Title, year, authors and type, cell by cell, in terminals of 80, 120 and 200 columns | In their columns, colours and styles, also with Chinese titles, and nothing over the edge |
+
+This found two older mistakes: the text inside a frame had the colour of the frame, and a list could stay scrolled down
+although there was room for all of it.
+
 ## M8: what was checked
 
 | Check | Result |

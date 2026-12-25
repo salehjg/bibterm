@@ -64,6 +64,16 @@ void App::close(const List& list) {
     std::erase_if(opened_, [&](auto& open) { return open.get() == &list; });
 }
 
+size_t App::close_all(const List& present) {
+    size_t others = 0;
+    for (auto& list : opened_)
+        if (list.get() != &present) others += list->marked();
+    opened_.clear();
+    on_the_left_ = false;
+    items_->show_all();
+    return others;
+}
+
 void App::work_slowly(const std::string& what, Job job) {
     running_.push_back(what);
     outside_.work_slowly(std::move(job));
@@ -244,15 +254,15 @@ Element App::hints(int width) {
 Element App::draw(int width, int height) {
     List& main = opened_.empty() ? static_cast<List&>(*items_) : *opened_.back();
     const bool narrow = width < 70;  // then only one side fits
-    Element right = main.draw(!on_the_left_) | flex;
+    const int side = narrow ? width : std::min(width / 3, 32);
+    Element right = main.draw(!on_the_left_, narrow ? width : width - side) | flex;
     if (Elements details = main.details(); !details.empty() && height >= 16)
         right = vbox({right, vbox(std::move(details)) | focusPosition(0, main.details_from) | yframe |
                                  borderStyled(ROUNDED, Color::GrayDark) |
                                  size(HEIGHT, EQUAL, std::min(height * 2 / 5, 16))});
     Elements sides;
     if (!narrow || on_the_left_)
-        sides.push_back(collections_->draw(on_the_left_) |
-                        (narrow ? flex : size(WIDTH, EQUAL, std::min(width / 3, 32))));
+        sides.push_back(collections_->draw(on_the_left_, side) | size(WIDTH, EQUAL, side));
     if (!narrow || !on_the_left_) sides.push_back(right | flex);
     Element line;
     if (input_)

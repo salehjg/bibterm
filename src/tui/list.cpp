@@ -1,6 +1,7 @@
 #include "tui/list.hpp"
 
 #include <algorithm>
+#include <ftxui/screen/string.hpp>
 
 namespace bt {
 
@@ -128,27 +129,77 @@ void List::show_matching(const std::vector<Row>& all) {
     show(rows, rows.size());
 }
 
-Element List::draw(bool active) {
+// The beginning of a text that fits, and … if it was longer. A Chinese character needs two places.
+static std::string fitted(const std::string& s, int width) {
+    if (string_width(s) <= width) return s;
+    std::string out;
+    int used = 1;
+    for (auto& glyph : Utf8ToGlyphs(s)) {
+        used += string_width(glyph);
+        if (used > width) break;
+        out += glyph;
+    }
+    return out + "…";
+}
+
+// Title, year, authors and type, each in its own style. The line under the cursor is inverted, where colours
+// would become backgrounds.
+static Element columns(const Headline& head, int width, bool in_color, bool marked) {
+    const int authors = std::clamp(width / 6, 8, 30), type = width >= 70 ? 16 : 10,
+              title = width - authors - type - 12;
+    auto cell = [&](const std::string& s, int places, Decorator style, Color own) {
+        Element element = words(fitted(s, places)) | style | size(WIDTH, EQUAL, places + 2);
+        return in_color ? element | color(own) : element;
+    };
+    return hbox(
+        {cell(head.title, std::max(title, 8), bold, marked ? Color(Color::Yellow) : Color(Color::Default)),
+         cell(head.year, 4, nothing, Color::Cyan), cell(head.authors, authors, italic, Color::Green),
+         cell(head.type, type, nothing, Color::Magenta)});
+}
+
+Element List::draw(bool active, int width) {
     if (cursor_ < top_) top_ = cursor_;
     if (cursor_ >= top_ + height()) top_ = cursor_ - height() + 1;
+    top_ = std::min(top_, rows_.size() - std::min(rows_.size(), height()));  // no empty lines at the end
+    const size_t end = std::min(rows_.size(), top_ + height() + kMore);
+    int notes = 0;  // the widest one, so that the columns are straight
+    for (size_t i = top_; i < end; ++i) notes = std::max(notes, string_width(rows_[i].note));
+    const int inside = width - 5 - (width < 60 ? 0 : notes);  // without the frame and the mark
     Elements lines;
-    for (size_t i = top_; i < std::min(rows_.size(), top_ + height() + kMore); ++i) {
+    for (size_t i = top_; i < end; ++i) {
         const Row& row = rows_[i];
-        const bool marked = marked_.contains(row.id);
-        Element line =
-            hbox({words(marked ? "● " : "  "), words(row.text) | flex, words("  " + row.note + " ") | dim});
-        if (marked) line = line | color(Color::Yellow);
-        if (i == cursor_) line = active ? line | inverted : line | bold;
-        lines.push_back(line);
+        const bool marked = marked_.contains(row.id), here = i == cursor_;
+        Element line = row.head ? columns(*row.head, inside, !(here && active), marked) : words(row.text);
+        if (marked && !row.head) line = line | color(Color::Yellow);
+        const std::string note = row.head && width < 60 ? "" : row.note + " ";
+        line = hbox({words(marked            ? "● "
+                           : here && !active ? "▸ "
+                                             : "  ") |
+                         color(Color::Yellow),
+                     line | flex, words(note) | dim});
+        lines.push_back(here && active ? line | inverted : line);
     }
     if (rows_.empty()) lines.push_back(words("  nothing here") | dim);
-    std::string head = " " + title() + "  " + (rows_.empty() ? "0" : std::to_string(cursor_ + 1)) + "/" +
+    // What changes comes first, because a long title may not fit.
+    std::string head = " " + (rows_.empty() ? "0" : std::to_string(cursor_ + 1)) + "/" +
                        std::to_string(std::max(total_, rows_.size()));
     if (!marked_.empty()) head += "  ● " + std::to_string(marked_.size());
     if (!query_.empty()) head += "  /" + query_;
+    head += "  " + title();
     Element body = vbox(std::move(lines)) | yframe | reflect(box_) | flex;
+    // Drawn here and not with window(), whose colour would also be that of the text inside.
     const auto frame = active ? color(Color::Cyan) : color(Color::GrayDark);
-    return window(words(head + " ") | (active ? bold : nothing), body | color(Color::Default)) | frame;
+    const auto across = [&](int places) {
+        std::string out;
+        while (places-- > 0) out += "─";
+        return out;
+    };
+    head = fitted(head + " ", width - 2);
+    return vbox({hbox({words("╭"), words(head) | (active ? bold : nothing),
+                       words(across(width - 2 - string_width(head)) + "╮")}) |
+                     frame,
+                 hbox({separator() | frame, body, separator() | frame}) | flex,
+                 words("╰" + across(width - 2) + "╯") | frame});
 }
 
 }  // namespace bt

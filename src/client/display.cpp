@@ -1,5 +1,7 @@
 #include "client/display.hpp"
 
+#include <algorithm>
+
 namespace bt {
 
 std::string plain(const json& value) {
@@ -10,16 +12,32 @@ std::string plain(const json& value) {
     return out;
 }
 
-std::string headline(const json& record) {
+Headline headline(const json& record) {
     const json& fields = record["fields"];
     auto field = [&](const char* name) { return plain(fields.value(name, json())); };
+    Headline out{field("title"), field("date").substr(0, 4), "", plain(record.value("type", json()))};
+    if (out.title.empty()) out.title = "(no title)";
+    std::ranges::replace(out.title, '\n', ' ');
+    std::ranges::replace(out.type, '-', ' ');
     const json authors = fields.value("author", json::array());
-    std::string who, year = field("date").substr(0, 4);
-    if (authors.is_array() && !authors.empty()) {
-        who = plain(authors[0]).substr(0, plain(authors[0]).find(','));
-        if (authors.size() > 1) who += " et al.";
+    for (size_t i = 0; authors.is_array() && i < authors.size(); ++i) {
+        if (i == 3) {
+            out.authors += " et al.";
+            break;
+        }
+        std::string family = plain(authors[i]);
+        family = family.substr(0, family.find(','));
+        std::erase_if(family, [](char c) { return c == '{' || c == '}'; });
+        out.authors += (i ? ", " : "") + family;
     }
-    return (who.empty() ? "" : who + " ") + (year.empty() ? "" : "(" + year + ") ") + field("title");
+    return out;
+}
+
+std::string one_line(const json& record) {
+    const Headline head = headline(record);
+    std::string out = head.title;
+    for (auto& part : {head.year, head.authors, head.type}) out += part.empty() ? "" : " · " + part;
+    return out;
 }
 
 std::string web_address(const json& record) {

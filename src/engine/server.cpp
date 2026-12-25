@@ -211,7 +211,7 @@ const std::map<std::string, Handler> kMethods{
      }},
     {"item.lookup", [](Request& r) { return r.engine.look_up(r.str("id")); }},
     {"item.accept", [](Request& r) { return r.engine.accept(r.str("id"), r.str("suggestion", "")); }},
-    {"item.citations", [](Request& r) { return r.engine.citations(r.str("id"), r.params); }},
+    {"item.citations", [](Request& r) { return r.engine.citations(r.params); }},
     {"item.duplicates", [](Request& r) { return r.engine.duplicates(); }},
     {"work.status", [](Request& r) { return r.engine.work_status(); }},
     {"bibtex.import",

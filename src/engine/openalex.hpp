@@ -16,8 +16,8 @@ class OpenAlex {
     // `wanted` can have "direction" (citing or cited), "query", "sort" (date, cited, title, author or
     // journal, with - for descending), "limit" and "cursor". Returns {"total", "works", "cursor"}; there is
     // no cursor after the last page. By author or journal, all come at once, but only the 1,000 newest;
-    // then "partial" is true. A
-    // work is {"id": its DOI, if it has one, "record": {"type", "fields"}, "cited": by how many}.
+    // then "partial" is true. A work is {"id": its DOI, if it has one, "openalex": its ID there, "record":
+    // {"type", "fields"}, "cited": by how many}.
     json citations(const std::string& id, const json& wanted);
 
   private:

@@ -41,7 +41,8 @@ TEST_CASE("works that cite an item are found, and what is here is left out") {
     const json gpu = e.collection("main", "HPC/GPU", true), hpc = e.collection("main", "HPC", true);
     auto ask = [&](json wanted) {
         wanted["key"] = "secret";
-        return e.citations(item["id"], wanted);
+        if (!wanted.contains("openalex")) wanted["id"] = item["id"];
+        return e.citations(wanted);
     };
 
     json page = ask({{"limit", 100}});
@@ -97,11 +98,19 @@ TEST_CASE("works that cite an item are found, and what is here is left out") {
     CHECK(added["status"] == "found");
     CHECK(added["item"]["library"] == "second");
 
-    CHECK(code_of([&] { e.citations(item["id"], {{"key", "wrong"}}); }) == "invalid");
+    CHECK(code_of([&] { e.citations({{"id", item["id"]}, {"key", "wrong"}}); }) == "invalid");
+    // From a work in the list to those that cite it. It need not be in the library.
+    page = ask({{"openalex", first["openalex"]}});
+    CHECK(page["total"] == 7);
+    CHECK(page["works"][0]["record"]["fields"]["title"] == "Citing W1000, number 0");
+    CHECK(ask({{"openalex", "W1000"}, {"direction", "cited"}})["total"] == 2);
+    CHECK(ask({{"openalex", "W1"}, {"collection", hpc["id"]}, {"limit", 10}})["left_out"] == 1);
+    for (auto wrong : {"1000", "W", "W1,is_oa:true", "https://openalex.org/W1"})
+        CHECK(code_of([&] { ask({{"openalex", wrong}}); }) == "invalid");
     CHECK(code_of([&] { ask({{"sort", "color"}}); }) == "invalid");
     CHECK(code_of([&] { ask({{"direction", "up"}}); }) == "invalid");
     CHECK(code_of([&] { ask({{"collection", "nope"}}); }) == "not_found");
-    CHECK(code_of([&] { e.citations(make(e, "Short")["id"], {{"key", "secret"}}); }) == "not_found");
+    CHECK(code_of([&] { e.citations({{"id", make(e, "Short")["id"]}, {"key", "secret"}}); }) == "not_found");
     setting(e, "openalex_url", "");
     int asked = 0;
     for (const int status : {0, 429, 500})
@@ -109,7 +118,7 @@ TEST_CASE("works that cite an item are found, and what is here is left out") {
                   e.fetch = [&](const std::string&, const Headers&) {
                       return ++asked, Response{status, "{}"};
                   };
-                  e.citations(item["id"], json::object());
+                  e.citations({{"id", item["id"]}});
               }) == "failed");
     CHECK(asked == 3);
 }
@@ -137,7 +146,7 @@ TEST_CASE("a work is recognized in all its forms") {
     // This one has no ID, so it is found by its title.
     const json item = make(e, "A paper that is on ArXiv too",
                            {{"fields", {{"date", "2020"}, {"author", json::array({"Tester, A."})}}}});
-    json page = e.citations(item["id"], {{"key", "k"}});
+    json page = e.citations({{"id", item["id"]}, {"key", "k"}});
     CHECK(authorization == "Bearer k");
     CHECK(asked.find("cites:W5") != asked.npos);
     const json fields = page["works"][0]["record"]["fields"];
@@ -148,14 +157,13 @@ TEST_CASE("a work is recognized in all its forms") {
     // Another year or another author: another work.
     for (json other : {json{{"date", "2009"}}, json{{"author", json::array({"Else, B."})}}}) {
         other["title"] = "A paper that is on arXiv, too!";
-        CHECK(code_of([&] { e.citations(make(e, "", {{"fields", other}})["id"], json::object()); }) ==
-              "not_found");
+        CHECK(code_of([&] { e.citations({{"id", make(e, "", {{"fields", other}})["id"]}}); }) == "not_found");
     }
 
     // The library has the preprint of the published paper.
     const json preprint =
         make(e, "Its first title", {{"type", "preprint"}, {"fields", {{"eprint", "2101.00001"}}}});
-    page = e.citations(item["id"], json::object());
+    page = e.citations({{"id", item["id"]}});
     CHECK(page["left_out"] == 1);
     CHECK(e.import_item({{"id", "10.1000/published"}, {"record", {{"type", "other"}, {"fields", fields}}}},
                         json::object(), false)["item"]["id"] == preprint["id"]);
@@ -164,7 +172,7 @@ TEST_CASE("a work is recognized in all its forms") {
     // The full record comes from doi.org, and only the abstract from OpenAlex. Without doi.org, all of it.
     const json source = work("Another one", "10.1000/another", "");
     found = source;
-    page = e.citations(item["id"], json::object());
+    page = e.citations({{"id", item["id"]}});
     for (const bool without : {false, true}) {
         down = without;
         const json added = e.import_item(page["works"][0], json::object(), true)["item"]["fields"];
@@ -193,7 +201,7 @@ TEST_CASE("of very many works, the newest ones are sorted by author") {
         }
         return {200, json{{"meta", {{"count", 5000}, {"next_cursor", "next"}}}, {"results", works}}.dump()};
     };
-    const json found = e.citations(item["id"], {{"sort", "author"}});
+    const json found = e.citations({{"id", item["id"]}, {"sort", "author"}});
     CHECK(pages == 10);
     CHECK(found["total"] == 5000);
     CHECK(found["works"].size() == 1000);

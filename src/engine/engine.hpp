@@ -70,10 +70,10 @@ class Engine {
     json look_up(const std::string& ref);                        // tries again, for any item
     json accept(const std::string& ref, const std::string& id);  // the right DOI or ISBN; empty: none of them
     json duplicates();                                           // [{"reason", "items"}]
-    // Works that cite an item, or that it cites; see OpenAlex::citations. What is in the "collection"
-    // already, or without one in the library, is left out. A work that is elsewhere in the library has an
-    // "item".
-    json citations(const std::string& ref, const json& wanted);
+    // Works that cite an item ("id") or another work ("openalex"), or that it cites; see OpenAlex::citations.
+    // What is in the "collection" already, or without one in the library, is left out. A work that is
+    // elsewhere in the library has an "item".
+    json citations(const json& wanted);
 
     // Reading documents and trying lookups again can wait. This does it, unless another process already is.
     bool work(int limit = 1'000'000);

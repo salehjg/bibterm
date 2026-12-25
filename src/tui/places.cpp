@@ -28,19 +28,33 @@ static std::string count_of(size_t n, const std::string& thing) {
 static std::string beginning(const std::string& text) {
     size_t end = std::min<size_t>(text.size(), 40);
     while (end < text.size() && (text[end] & 0xC0) == 0x80) --end;  // not in the middle of a character
-    return text.substr(0, end);
+    return text.substr(0, end) + (end < text.size() ? "…" : "");
 }
-
 static Element line(const std::string& name, const std::string& value) {
     return hbox({words(name + " ") | dim | size(WIDTH, GREATER_THAN, 14), paragraph(value) | flex});
 }
 
 static Row work_row(const json& work) {
-    const std::string id = work["id"], url = plain(work["record"]["fields"].value("url", json()));
-    std::string note = "cited by " + text(work["cited"]);
-    if (work.contains("item")) note = "in the library, " + note;
-    return {id.empty() ? url + plain(work["record"]["fields"].value("title", json())) : id,
-            headline(work["record"]), note, work};
+    const std::string id = work["id"],
+                      note = (work.contains("item") ? "✓ " : "") + ("cited by " + text(work["cited"]));
+    return {id.empty() ? work["openalex"].get<std::string>() : id, one_line(work["record"]), note, work,
+            headline(work["record"])};
+}
+
+// The beginning of the details: title, year, authors and type in the styles of the list.
+static Elements heading(const json& record) {
+    const json& fields = record["fields"];
+    auto field = [&](const char* name) { return plain(fields.value(name, json())); };
+    Elements out{paragraph(headline(record).title) | bold};
+    auto add = [&](const std::string& name, const std::string& value, Decorator style) {
+        if (!value.empty())
+            out.push_back(
+                hbox({words(name) | dim | size(WIDTH, EQUAL, 14), paragraph(value) | style | flex}));
+    };
+    add("date", field("date"), color(Color::Cyan));
+    add("authors", field("author"), [](Element e) { return e | italic | color(Color::Green); });
+    add("type", headline(record).type, color(Color::Magenta));
+    return out;
 }
 
 void edit_each(App& app, const std::vector<Row>& items, const json& changes, const std::string& done) {
@@ -210,6 +224,12 @@ void Items::restart() {
     load();
 }
 
+void Items::show_all() {
+    if (query_.empty()) return;
+    query_.clear();
+    load();
+}
+
 json Items::wanted() const {
     const std::string place = app_.place().query;
     return {{"query", place + (query_.empty() ? "" : " (" + query_ + ")")}, {"sort", sort_key()}};
@@ -225,11 +245,11 @@ void Items::fetch(size_t from, size_t count, bool to_the_end) {
         for (auto& item : found["items"]) {
             const bool conflict = std::ranges::any_of(
                 item["files"], [](auto& file) { return current_versions(file).size() > 1; });
-            std::string note = item["citekey"];
-            if (!item["files"].empty()) note = std::to_string(item["files"].size()) + " files  " + note;
+            std::string note = item["files"].empty() ? "" : count_of(item["files"].size(), "file");
             if (item.contains("lookup")) note = "? " + note;
             if (conflict) note = "CONFLICT " + note;
-            rows.push_back({item["id"], headline(item), note, item});
+            rows.push_back(
+                {item["id"], one_line(item) + " " + plain(item["citekey"]), note, item, headline(item)});
         }
         return [this, request, from, to_the_end, rows, total = found["total"].get<size_t>()] {
             const json now = wanted();
@@ -251,11 +271,9 @@ Elements Items::details() const {
     if (!current()) return {words("")};
     const json& item = current()->data;
     const json& fields = item["fields"];
-    Elements out{paragraph(plain(fields.value("title", json()))) | bold};
-    for (auto name : {"author", "date"})
-        if (fields.contains(name)) out.push_back(line(name, plain(fields[name])));
-    out.push_back(line("type", plain(item["type"])));
-    if (!item["tags"].empty()) out.push_back(line("tags", plain(item["tags"])) | color(Color::Green));
+    Elements out = heading(item);
+    out.push_back(line("key", plain(item["citekey"])));
+    if (!item["tags"].empty()) out.push_back(line("tags", plain(item["tags"])));
     for (auto& file : item["files"]) out.push_back(line(plain(file["role"]), plain(file["name"])));
     for (auto& [name, value] : fields.items())
         if (name != "title" && name != "author" && name != "date" && name != "abstract")
@@ -291,7 +309,7 @@ void Items::add(const std::string& typed) {
                      : status == "retry"                      ? "Added, and is identified in the background: "
                      : status == "found" || status == "added" ? "Added "
                                                               : "Added, but press i to say what it is: ") +
-                    headline(result["item"]);
+                    one_line(result["item"]);
             }
             return [this, message] {
                 app_.say(message);
@@ -357,6 +375,8 @@ void Items::remove() {
     // What is in a collection below stays there.
 }
 
+static Subject of_item(const json& item) { return {headline(item).title, {{"id", item["id"]}}}; }
+
 bool Items::act(Action action) {
     if (action == Action::add) {
         app_.prompt("Add a DOI, arXiv ID, ISBN or file: ", "",
@@ -395,10 +415,10 @@ bool Items::act(Action action) {
             app_.open(std::make_shared<Chooser>(app_, chosen()));
             return true;
         case Action::citing:
-            app_.open(std::make_shared<Works>(app_, item, "citing"));
+            app_.open(std::make_shared<Works>(app_, of_item(item), "citing", app_.place()));
             return true;
         case Action::references:
-            app_.open(std::make_shared<Works>(app_, item, "cited"));
+            app_.open(std::make_shared<Works>(app_, of_item(item), "cited", app_.place()));
             return true;
         case Action::identify:
             app_.open(std::make_shared<Suggestions>(app_, item));
@@ -536,15 +556,13 @@ bool Files::act(Action action) {
 
 // ---------- Works ----------
 
-Works::Works(App& app, const json& item, const std::string& direction)
-    : List(app), item_(item), direction_(direction), place_(app.place()) {
-    place_.library = item["library"];
-}
+Works::Works(App& app, Subject subject, const std::string& direction, const Place& place, int depth)
+    : List(app), subject_(std::move(subject)), direction_(direction), place_(place), depth_(depth) {}
 
 std::string Works::title() const {
-    return (direction_ == "citing" ? "Works that cite " : "Works cited by ") +
-           item_["citekey"].get<std::string>() + ", " + order_text() +
-           (partial_ ? ", of the newest 1,000" : "") +
+    return (depth_ > 1 ? "Level " + std::to_string(depth_) + ": works " : "Works ") +
+           (direction_ == "citing" ? "that cite " : "cited by ") + beginning(subject_.title) + ", " +
+           order_text() + (partial_ ? ", of the newest 1,000" : "") +
            (left_out_ ? ", " + std::to_string(left_out_) + " here already" : "") + (loading_ ? " …" : "");
 }
 
@@ -557,11 +575,13 @@ std::vector<Order> Works::orders() const {
 }
 
 std::vector<Action> Works::actions() const {
-    return {Action::add, Action::open, Action::copy, Action::sort, Action::back};
+    return {Action::add, Action::citing, Action::references, Action::open, Action::sort, Action::back};
 }
 
 void Works::load() {
-    json wanted{{"id", item_["id"]}, {"direction", direction_}, {"query", query_}, {"sort", sort_key()}};
+    json wanted = subject_.wanted;
+    wanted.update(
+        {{"direction", direction_}, {"query", query_}, {"sort", sort_key()}, {"library", place_.library}});
     if (!place_.collection.empty()) wanted["collection"] = place_.collection;
     pages_ = std::make_shared<Citations>(wanted);
     loading_ = false;
@@ -575,7 +595,7 @@ void Works::more() {
     if (loading_ || !pages_->more()) return;
     loading_ = true;
     app_.work_slowly(
-        "Citations of " + plain(item_["citekey"]),
+        "Citations of " + beginning(subject_.title),
         [self = std::static_pointer_cast<Works>(shared_from_this()), pages = pages_](Client& client) -> Done {
             std::vector<Row> rows;
             std::string problem;
@@ -604,42 +624,44 @@ Elements Works::details() const {
     if (!current()) return {};
     const json& work = current()->data;
     const json& fields = work["record"]["fields"];
-    Elements out{paragraph(plain(fields.value("title", json()))) | bold};
-    for (auto name : {"author", "date"})
-        if (fields.contains(name)) out.push_back(line(name, plain(fields[name])));
+    Elements out = heading(work["record"]);
     out.push_back(line("", work_details(work)));
     if (fields.contains("abstract")) out.push_back(line("abstract", plain(fields["abstract"])));
     return out;
 }
 
-// One after the other, so that those which are done disappear from the list.
+// Adds what is marked in this list, and goes back to the items.
 void Works::add() {
     const auto works = chosen();
-    const auto self = std::static_pointer_cast<Works>(shared_from_this());
     json collections = json::array();
     if (!place_.collection.empty()) collections.push_back(place_.collection);
-    app_.say("Adding " + std::to_string(works.size()) + " …");
-    for (size_t i = 0; i < works.size(); ++i)
-        app_.work_slowly(
-            "Adding " + beginning(plain(works[i].data["record"]["fields"].value("title", json()))),
-            [self, collections, row = works[i], number = i + 1,
-             count = works.size()](Client& client) -> Done {
-                add_work(client, row.data, self->place_.library, collections);
-                return [self, row, number, count] {
-                    self->unmark(row.id);
-                    std::vector<Row> rest = self->rows_;
-                    std::erase_if(rest, [&](auto& r) { return r.id == row.id; });
-                    self->show(rest, self->total_ - 1);
-                    self->app_.say("Added " + std::to_string(number) + " of " + std::to_string(count) +
-                                   " to " + self->place_.name);
-                    if (number == count) self->app_.changed();
-                };
-            });
+    app_.work_slowly("Adding " + count_of(works.size(), "work"),
+                     [&app = app_, works, collections, place = place_](Client& client) -> Done {
+                         size_t added = 0;
+                         std::string problem;
+                         for (auto& row : works) try {
+                                 add_work(client, row.data, place.library, collections);
+                                 ++added;
+                             } catch (const Error& e) {
+                                 if (e.code == "unreachable") throw;
+                                 problem = "; not " + beginning(row.head->title) + ": " + e.what();
+                             }
+                         return [&app, place, added, problem] {
+                             app.say("Added " + count_of(added, "work") + " to " + place.name + problem,
+                                     !problem.empty());
+                             app.changed();
+                         };
+                     });
+    const size_t others = app_.close_all(*this);
+    app_.say(
+        "Adding " + count_of(works.size(), "work") + " …" +
+        (others ? " What was marked in the lists before (" + std::to_string(others) + ") is not added" : ""));
 }
 
 bool Works::act(Action action) {
-    const bool about_works =
-        action == Action::add || action == Action::into || action == Action::open || action == Action::copy;
+    const bool deeper = action == Action::citing || action == Action::references;
+    const bool about_works = deeper || action == Action::add || action == Action::into ||
+                             action == Action::open || action == Action::copy;
     if (!about_works || (!current() && !loading_)) return false;
     if (!current()) {
         app_.say("Still loading …");
@@ -648,8 +670,16 @@ bool Works::act(Action action) {
     const json work = current()->data;
     const std::string id = work["id"], page = web_address(work["record"]);
     switch (action) {
-        case Action::add:
+        case Action::add: {
+            const auto self = shared_from_this();  // the list is closed by this
             add();
+            return true;
+        }
+        case Action::citing:
+        case Action::references:
+            app_.open(std::make_shared<Works>(
+                app_, Subject{current()->head->title, {{"openalex", work["openalex"]}}},
+                action == Action::citing ? "citing" : "cited", place_, depth_ + 1));
             return true;
         case Action::into:
         case Action::open:
@@ -711,8 +741,10 @@ std::vector<Action> Suggestions::actions() const {
 
 void Suggestions::show_found() {
     std::vector<Row> rows;
-    for (auto& s : item_.value("lookup", json::object()).value("suggestions", json::array()))
-        rows.push_back({s["id"], headline({{"fields", s}}), plain(s["id"]), s});
+    for (auto& s : item_.value("lookup", json::object()).value("suggestions", json::array())) {
+        const json record{{"fields", s}, {"type", s["type"]}};
+        rows.push_back({s["id"], one_line(record), plain(s["id"]), s, headline(record)});
+    }
     show_matching(rows);
 }
 
@@ -727,7 +759,7 @@ void Suggestions::load() {
                 self->item_ = result["item"];
                 if (result["status"] == "found") {
                     self->app_.close(*self);
-                    self->app_.say("This is " + headline(self->item_));
+                    self->app_.say("This is " + one_line(self->item_));
                 } else {
                     self->app_.say(
                         "Not certain. Take one with Enter, type its DOI with a, or say with d that it "
@@ -744,7 +776,7 @@ void Suggestions::accept(const std::string& id) {
                      [this, item = item_["id"], id](Client& client) -> Done {
                          const json saved = client.call("item.accept", {{"id", item}, {"suggestion", id}});
                          return [&app = app_, saved] {
-                             app.say("Saved " + headline(saved));
+                             app.say("Saved " + one_line(saved));
                              app.changed();
                          };
                      });

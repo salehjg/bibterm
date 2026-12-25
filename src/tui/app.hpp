@@ -65,8 +65,10 @@ class App {
     void open(std::shared_ptr<List> list);  // on top of the others
     void close();                           // back to the one below
     void close(const List& list);           // if it is still open
-    void changed();                         // something in the data is different now
-    List& list();                           // where the keys go
+    size_t close_all(
+        const List& present);  // back to the items; returns how much was marked in the other lists
+    void changed();            // something in the data is different now
+    List& list();              // where the keys go
     void show_waiting(size_t files) { waiting_ = files; }
 
   private:

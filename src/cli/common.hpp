@@ -20,7 +20,8 @@ void disconnect();  // the next use connects again
 
 // Printing
 std::string bold(const std::string& s);
-bool readable(const json& value);  // prints JSON if --json was given, else true: the caller prints
+std::string colored(const Headline& head);  // on a terminal
+bool readable(const json& value);           // prints JSON if --json was given, else true: the caller prints
 void print_item(const json& item);
 void print_item_line(const json& item);
 bool confirmed(const std::string& question);  // false if nobody is there to answer

@@ -89,12 +89,26 @@ class FakeServer {
         const std::string filter = r.get_param_value("filter"), mark = "title_and_abstract.search:";
         const size_t at = filter.find(mark);
         const std::string wanted = at == filter.npos ? "" : filter.substr(at + mark.size());
+        // Of any other work: a few with a title that says of which one.
+        const int of = std::atoi(filter.c_str() + filter.find('W') + 1);
+        const bool citing = filter.starts_with("cites:"), first = of == 1;
         std::vector<json> works;
-        for (int i = 0; filter.starts_with("cites:W1") && i < 250; ++i) {
+        for (int i = 0; !first && i < (citing ? 7 : 2); ++i)
+            works.push_back({{"id", "https://openalex.org/W" + std::to_string(of % 100'000 * 10 + i)},
+                             {"title", (citing ? "Citing W" : "Cited by W") + std::to_string(of) +
+                                           ", number " + std::to_string(i)},
+                             {"type", "preprint"},
+                             {"publication_date", "2026-02-0" + std::to_string(9 - i)},
+                             {"cited_by_count", i},
+                             {"primary_location",
+                              {{"landing_page_url",
+                                "https://example.org/w" + std::to_string(of) + "/" + std::to_string(i)}}}});
+        for (int i = 0; first && citing && i < 250; ++i) {
             const char* topic = i % 3 == 0 ? "solvers" : i % 3 == 1 ? "graphs" : "weather";
             if (wanted.find_first_not_of(' ') != wanted.npos && wanted.find(topic) == wanted.npos) continue;
             works.push_back(
-                {{"title", "Work " + std::to_string(i) + " about " + topic},
+                {{"id", "https://openalex.org/W" + std::to_string(1000 + i)},
+                 {"title", "Work " + std::to_string(i) + " about " + topic},
                  {"type", "article"},
                  {"publication_date", std::to_string(2026 - i / 25) + "-01-02"},
                  {"cited_by_count", i},

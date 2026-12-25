@@ -6,8 +6,8 @@
 #include <ftxui/screen/box.hpp>
 #include <map>
 #include <memory>
-
-#include "core/util.hpp"
+#include <optional>
+#include "client/display.hpp"
 #include "tui/keys.hpp"
 
 namespace bt {
@@ -25,8 +25,9 @@ struct Order {
 
 struct Row {
     std::string id, text;
-    std::string note = "";  // on the right
-    json data = nullptr;    // what the row stands for
+    std::string note = "";                        // on the right
+    json data = nullptr;                          // what the row stands for
+    std::optional<Headline> head = std::nullopt;  // for an item or a work, which is drawn in columns
 };
 
 class List : public std::enable_shared_from_this<List> {
@@ -55,7 +56,7 @@ class List : public std::enable_shared_from_this<List> {
     const Row* current() const { return cursor_ < rows_.size() ? &rows_[cursor_] : nullptr; }
     std::vector<Row> chosen() const;  // the marked rows, or else the current one
     size_t marked() const { return marked_.size(); }
-    ftxui::Element draw(bool active);
+    ftxui::Element draw(bool active, int width);
     int details_from = 0;  // how far the details are scrolled
 
   protected:

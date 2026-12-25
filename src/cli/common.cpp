@@ -21,27 +21,40 @@ void disconnect() { client.reset(); }
 
 // ---------- Output ----------
 
-std::string bold(const std::string& s) { return isatty(1) ? "\033[1m" + s + "\033[0m" : s; }
+static std::string styled(const std::string& s, const char* codes) {
+    return isatty(1) && !s.empty() ? std::string("\033[") + codes + "m" + s + "\033[0m" : s;
+}
+
+std::string bold(const std::string& s) { return styled(s, "1"); }
+
+std::string colored(const Headline& head) {
+    std::string out = bold(head.title);
+    for (auto& [part, codes] : {std::pair{head.year, "36"}, {head.authors, "3;32"}, {head.type, "35"}})
+        if (!part.empty()) out += " · " + styled(part, codes);
+    return out;
+}
 
 static std::string field(const json& item, const char* name) {
     return plain(item["fields"].value(name, json()));
 }
 
 void print_item_line(const json& item) {
-    std::cout << bold(item["citekey"]) << "  " << headline(item)
+    std::cout << colored(headline(item)) << "  " << styled(item["citekey"], "2")
               << (item["files"].empty() ? "" : "  [" + std::to_string(item["files"].size()) + " files]")
               << "\n";
 }
 
 void print_item(const json& item) {
-    std::cout << bold(item["citekey"]) << "  " << plain(item["type"]) << "  " << plain(item["id"])
-              << (item.value("trashed", false) ? "  (in the trash)" : "") << "\n";
+    std::cout << colored(headline(item)) << "\n";
     auto line = [](const std::string& name, const std::string& value) {
         if (!value.empty())
             std::cout << "  " << name << std::string(name.size() < 14 ? 14 - name.size() : 1, ' ') << value
                       << "\n";
     };
-    for (auto name : {"title", "author", "date"}) line(name, field(item, name));
+    for (auto name : {"title", "date", "author"}) line(name, field(item, name));
+    line("type", plain(item["type"]));
+    line("key", plain(item["citekey"]) + (item.value("trashed", false) ? "  (in the trash)" : ""));
+    line("id", plain(item["id"]));
     for (auto& [name, value] : item["fields"].items())
         if (name != "title" && name != "author" && name != "date") line(name, plain(value));
     line("tags", plain(item["tags"]));
