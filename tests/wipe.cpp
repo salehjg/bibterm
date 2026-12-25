@@ -159,7 +159,8 @@ TEST_CASE("cleaning up later keeps what is new") {
                       json::array({item["files"][0]["versions"][0]["id"]}));
         write_file(folder.path / "wiping.json", json{{"identity", e.identity()}}.dump());
     }
-    fs::permissions(folder.path / "cache" / "snapshot-x", fs::perms::owner_all);
+    if (fs::exists(folder.path / "cache" / "snapshot-x"))  // root could remove it at once
+        fs::permissions(folder.path / "cache" / "snapshot-x", fs::perms::owner_all);
     Engine e(folder);
     CHECK_FALSE(fs::exists(folder.path / "wiping.json"));
     CHECK_FALSE(fs::exists(folder.path / "cache" / "snapshot-x"));
