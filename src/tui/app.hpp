@@ -56,6 +56,10 @@ class App {
     }
     void tell_progress(const std::string& text);  // from a slow job
     void on_terminal(Done action);
+    // Lets the user edit a file and returns whether that worked. If no editor is known, it asks for one
+    // first.
+    void edit_file(const std::string& path, std::function<void(bool worked)> then);
+    void ask_for_editor(Done then);
     void copy(const std::string& text) { outside_.copy(text); }
     void show(const std::string& what) { outside_.show(what); }
     void say(const std::string& message, bool problem = false);

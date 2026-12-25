@@ -174,7 +174,7 @@ std::optional<Done> Box::event(const Event& event) {
         }
     } else if (event == Event::Return) {
         if (here) return take(Choice(*here));
-        if (options_.take_first) return std::nullopt;
+        if (!options_.enter) return std::nullopt;
         return [enter = options_.enter, text = typed_] { enter(text); };
     } else {
         input_->OnEvent(event);

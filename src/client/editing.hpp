@@ -50,6 +50,11 @@ json changes_in_text(const json& item, const std::string& text);
 // Runs a command line, which may contain options, with an argument after it, and waits for it.
 void run(const std::string& command, const std::string& argument);
 void start(const std::string& command, const std::string& argument);  // does not wait, and hides its output
-std::string editor();                                                 // $VISUAL, $EDITOR or vi
 
+// The editor of the user: $VISUAL, $EDITOR, or what was chosen on this machine. Empty if none of these is
+// set.
+std::string chosen_editor();
+void choose_editor(const std::string& command);
+std::vector<std::string> installed_editors();  // the commands of those that are known here
+std::string editor();                          // the chosen one, or else the first that is installed
 }  // namespace bt

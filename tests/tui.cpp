@@ -294,6 +294,8 @@ TEST_CASE("settings are a list, too") {
     };
     std::string screen = t.press("", {Event::CtrlP});
     screen = t.press("preferences", {kEnter});
+    CHECK(has(screen, "Editor on this computer"));
+    screen = t.press("j");
     CHECK(has(screen, "Look up new items"));
     CHECK(has(screen, "Send title, authors or IDs of new PDFs"));  // the details
     CHECK(value("lookup") == "off");
@@ -317,7 +319,7 @@ TEST_CASE("settings are a list, too") {
     CHECK(has(t.press("a"), "Add: not for settings"));
     CHECK(has(t.press("q"), "All items"));
     // The same from the left side.
-    CHECK(has(t.press("/setti", {kEnter, kEnter}), "/19  Settings"));
+    CHECK(has(t.press("/setti", {kEnter, kEnter}), "/20  Settings"));
 }
 
 TEST_CASE("the data folder, and another one") {
@@ -455,6 +457,49 @@ TEST_CASE("cleaning up asks first, and moving leaves the old folder") {
     CHECK(has(t.screen(40, 20), "Really? y/n"));
     t.press("y");
     CHECK(t.ended);
+}
+
+TEST_CASE("a note can be written without having set an editor") {
+    Terminal t;
+    const std::string id = t.add("First", "A")["id"], path = std::getenv("PATH");
+    auto notes = [&] {
+        std::string out;
+        const json item = t.client->call("record.get", {{"kind", "item"}, {"id", id}});
+        for (auto& file : item["files"]) out += plain(file["name"]) + text(file["versions"].size()) + " ";
+        return out;
+    };
+    t.start();
+    t.press("l");
+    // One that is not there: the reason stays on the screen, and no empty note is left.
+    setenv("EDITOR", "no-such-editor --wait", 1);
+    CHECK(has(t.press("n"), "there is no program no-such-editor"));
+    CHECK(has(t.press("e"), "there is no program no-such-editor"));
+    CHECK(notes().empty());
+
+    // None is set, and these two are installed.
+    unsetenv("EDITOR");
+    fs::create_directories(t.folder.path / "bin");
+    for (auto name : {"vim", "nano"}) {
+        std::ofstream(t.folder.path / "bin" / name) << "#!/bin/sh\necho " << name << " >> \"$1\"\n";
+        fs::permissions(t.folder.path / "bin" / name, fs::perms::owner_all);
+    }
+    setenv("PATH", (t.folder.path / "bin").c_str(), 1);
+    std::string screen = t.press("n");
+    CHECK(has(screen, "Which editor do you want to use?"));
+    CHECK(has(screen, "nano"));
+    t.press("", {kEscape});
+    CHECK(notes().empty());
+    CHECK(has(t.press("n", {kEnter}), "Uploaded"));
+    CHECK(notes() == "notes.md1 ");
+    CHECK(has(t.press("n"), "Uploaded"));  // it is not asked again
+    CHECK(notes() == "notes.md2 ");
+    // It can be changed in the settings.
+    t.press("", {Event::CtrlP});
+    CHECK(has(t.press("settings", {kEnter}), "Editor on this computer                 vim"));
+    t.press("g", {kEnter});
+    CHECK(has(t.press("na", {kEnter}), "Editor on this computer                 nano"));
+    CHECK(has(t.press("gd"), "is asked for"));
+    setenv("PATH", path.c_str(), 1);
 }
 
 TEST_CASE("paths are completed") {

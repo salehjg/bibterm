@@ -35,7 +35,7 @@ class Box {
         std::string label, text = "";
         std::function<void(const std::string&)> enter = nullptr;  // with what is typed
         std::function<std::vector<Choice>(const std::string&)> choices = nullptr;
-        bool take_first = false;  // Enter takes the first choice, and not what is typed
+        bool take_first = false;  // Enter takes the first choice; what is typed only counts if there is none
         bool at_the_bottom = false;
         std::function<void(const std::string&)> typing = nullptr;
         Done cancel = nullptr;
@@ -46,7 +46,7 @@ class Box {
     std::optional<Done> event(const ftxui::Event& event);
     ftxui::Element draw(int width, int height);
     bool at_the_bottom() const { return options_.at_the_bottom; }
-    bool is_palette() const { return options_.take_first; }
+    bool is_palette() const { return options_.take_first && !options_.enter; }
 
   private:
     void changed();

@@ -112,6 +112,9 @@ bibterm note ITEM         # edits a note in $EDITOR and uploads it
 bibterm status            # connection, conflicts, and files that wait for sync
 ```
 
+The editor is the one in `$VISUAL` or `$EDITOR`. If neither is set, `bibterm-tui` asks once which of the installed ones to
+use; "Settings" can change it.
+
 This also works offline with files you opened before. If a file was changed on two devices, both versions are
 kept: `bibterm versions ITEM` shows them and `bibterm resolve ITEM` settles it.
 

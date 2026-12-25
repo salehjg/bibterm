@@ -250,6 +250,37 @@ void App::on_terminal(Done action) {
     });
 }
 
+void App::ask_for_editor(Done then) {
+    const auto choices = [](const std::string& typed) {
+        std::vector<Choice> out;
+        for (auto& command : installed_editors())
+            if (command.starts_with(typed)) out.push_back({.name = command, .text = command});
+        return out;
+    };
+    box_ = std::make_unique<Box>(Box::Options{.label = "Which editor do you want to use? (asked only once)",
+                                              .enter =
+                                                  [this, then](const std::string& command) {
+                                                      if (command.empty())
+                                                          return say("This is not possible without an editor",
+                                                                     true);
+                                                      choose_editor(command);
+                                                      then();
+                                                  },
+                                              .choices = choices,
+                                              .take_first = true});
+}
+
+void App::edit_file(const std::string& path, std::function<void(bool worked)> then) {
+    if (chosen_editor().empty()) return ask_for_editor([this, path, then] { edit_file(path, then); });
+    bool worked = false;
+    on_terminal([&] {
+        std::printf("Editing with %s. This goes on when it is closed.\n", editor().c_str());
+        run(editor(), path);
+        worked = true;
+    });
+    then(worked);
+}
+
 // Everything that has no key of its own. In the command, % stands for the current item.
 void App::run_command(const std::string& typed) {
     if (typed.empty()) return;

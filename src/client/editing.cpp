@@ -235,10 +235,36 @@ json changes_in_text(const json& item, const std::string& text) {
 
 // ---------- Other programs ----------
 
-std::string editor() {
+std::string chosen_editor() {
     for (auto name : {"VISUAL", "EDITOR"})
         if (const char* value = std::getenv(name); value && *value) return value;
-    return "vi";
+    return remembered("editor", "").get<std::string>();
+}
+
+void choose_editor(const std::string& command) { remember("editor", command); }
+
+std::vector<std::string> installed_editors() {
+    std::vector<std::string> out;
+    const char* path = std::getenv("PATH");
+    // Some return at once if they are not told to wait until the file is closed.
+    for (const std::string command : {"nvim", "vim", "vi", "nano", "micro", "hx", "helix", "emacs -nw",
+                                      "code --wait", "codium --wait", "kate --block", "gedit --wait"}) {
+        std::istringstream folders(path ? path : "");
+        for (std::string folder; std::getline(folders, folder, ':');)
+            if (access((folder + "/" + command.substr(0, command.find(' '))).c_str(), X_OK) == 0) {
+                out.push_back(command);
+                break;
+            }
+    }
+    return out;
+}
+
+std::string editor() {
+    if (const std::string chosen = chosen_editor(); !chosen.empty()) return chosen;
+    const auto installed = installed_editors();
+    if (installed.empty())
+        throw Error("not_found", "there is no editor that bibterm knows; name yours in the variable EDITOR");
+    return installed[0];
 }
 
 [[noreturn]] static void become(const std::string& command, const std::string& argument) {
@@ -253,6 +279,8 @@ void run(const std::string& command, const std::string& argument) {
     if (child == 0) become(command, argument);
     int status = 0;
     waitpid(child, &status, 0);
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
+        throw Error("not_found", "there is no program " + command.substr(0, command.find(' ')));
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
         throw Error("failed", "this did not work: " + command);
 }

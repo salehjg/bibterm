@@ -35,6 +35,19 @@ void Settings::load() {
                                 padded(plain(s["title"]), 38) + (value.empty() ? "–" : fitted(value, 60)),
                                 own ? "" : "default", s});
             }
+            // This one belongs to the machine of the user, and not to the library.
+            const std::string own = chosen_editor();
+            rows.insert(
+                rows.begin(),
+                {"editor",
+                 padded("Editor on this computer", 38) + (own.empty() ? "–" : own),
+                 own.empty() ? "is asked for" : "",
+                 {{"name", "editor"},
+                  {"title", "Editor on this computer"},
+                  {"kind", "editor"},
+                  {"value", own.empty() ? json() : json(own)},
+                  {"help",
+                   "For notes and fields. The variables VISUAL and EDITOR come first, if they are set."}}});
             return [self, rows] { self->show_matching(rows); };
         });
 }
@@ -49,7 +62,7 @@ Elements Settings::details() const {
     line("now", s["value"].is_null() ? "the default" : one_row(s["value"]));
     if (s.contains("default")) line("default", one_row(s["default"]));
     if (s.contains("choices")) line("possible", plain(s["choices"]));
-    line("command", "bibterm config set " + plain(s["name"]) + "=…");
+    if (s["kind"] != "editor") line("command", "bibterm config set " + plain(s["name"]) + "=…");
     return out;
 }
 
@@ -85,24 +98,32 @@ bool Settings::act(Action action) {
     const json s = current()->data;
     const std::string kind = s["kind"];
     const json now = s["value"].is_null() ? s.value("default", json("")) : s["value"];
-    if (action == Action::remove) {
+    if (kind == "editor") {
+        if (action != Action::remove) {
+            app_.ask_for_editor([self] { self->load(); });
+        } else {
+            choose_editor("");
+            load();
+        }
+    } else if (action == Action::remove) {
         set(s, nullptr);
     } else if (kind == "choice") {  // the next one
         const json& choices = s["choices"];
         const size_t place = static_cast<size_t>(std::ranges::find(choices, now) - choices.begin());
         set(s, choices[(place + 1) % choices.size()]);
     } else if (kind == "long") {
-        app_.on_terminal([self, s, now] {
-            const fs::path folder = fs::temp_directory_path() / ("bibterm-" + new_id()),
-                           file = folder / "text.txt";
-            fs::create_directories(folder);
-            write_file(file, plain(now) + "\n");
-            run(editor(), file);
+        const fs::path folder = fs::temp_directory_path() / ("bibterm-" + new_id()),
+                       file = folder / "text.txt";
+        fs::create_directories(folder);
+        write_file(file, plain(now) + "\n");
+        app_.edit_file(file, [self, s, now, folder, file](bool worked) {
             std::string text = read_file(file);
             while (text.ends_with('\n')) text.pop_back();
             fs::remove_all(folder);
-            if (text == plain(now)) return self->app_.say("Nothing was changed");
-            self->set(s, text.empty() ? json() : json(text));
+            if (text != plain(now))
+                self->set(s, text.empty() ? json() : json(text));
+            else if (worked)
+                self->app_.say("Nothing was changed");
         });
     } else {
         // Paths can be completed only here, and the engine may be somewhere else.

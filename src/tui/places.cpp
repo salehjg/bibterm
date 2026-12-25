@@ -87,14 +87,16 @@ void write_note(App& app, const std::string& item, const std::string& file) {
         const Opened opened = open_note([&]() -> Client& { return client; }, workspace, item, file);
         const std::string path = workspace.path(opened.copy);
         return [&app, opened, path] {
-            app.on_terminal([path] { run(editor(), path); });
-            app.work("", [&app, opened](Client& again) -> Done {
-                Workspace copies;
-                const Closed closed = close_copy([&]() -> Client& { return again; }, copies, opened.copy);
-                return [&app, closed] {
-                    app.say(closed.message);
-                    app.changed();
-                };
+            app.edit_file(path, [&app, opened](bool worked) {
+                app.work("", [&app, opened, worked](Client& again) -> Done {
+                    Workspace copies;
+                    const bool changed = copies.changed(opened.copy);
+                    const Closed closed = close_copy([&]() -> Client& { return again; }, copies, opened.copy);
+                    return [&app, closed, tell = worked || changed] {
+                        if (tell) app.say(closed.message);  // else the reason why it did not work is there
+                        app.changed();
+                    };
+                });
             });
         };
     });
@@ -339,21 +341,21 @@ void Items::add(const std::string& typed) {
 }
 
 void Items::edit(const json& item) {
-    app_.on_terminal([this, item] {
-        const fs::path folder = fs::temp_directory_path() / ("bibterm-" + new_id()),
-                       file = folder / "item.txt";
-        fs::create_directories(folder);
-        write_file(file, item_text(item));
-        run(editor(), file);
+    const fs::path folder = fs::temp_directory_path() / ("bibterm-" + new_id()), file = folder / "item.txt";
+    fs::create_directories(folder);
+    write_file(file, item_text(item));
+    app_.edit_file(file, [this, item, folder, file](bool worked) {
         json changes;
         try {
             changes = changes_in_text(item, read_file(file));
         } catch (const Error& e) {
-            throw Error(e.code, e.what() + std::string("; your text is in ") + file.string());
+            return app_.say(e.what() + std::string("; your text is in ") + file.string(), true);
         }
         fs::remove_all(folder);
-        if (changes.empty()) return app_.say("Nothing was changed");
-        edit_each(app_, {{item["id"], "", "", item}}, changes, "Changed " + plain(item["citekey"]));
+        if (!changes.empty())
+            edit_each(app_, {{item["id"], "", "", item}}, changes, "Changed " + plain(item["citekey"]));
+        else if (worked)
+            app_.say("Nothing was changed");
     });
 }
 

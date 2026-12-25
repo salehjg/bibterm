@@ -35,6 +35,13 @@ finds the works that cite an item, and has a full-screen frontend beside the com
 This found two older mistakes: an answer of the terminal itself could clear a message or cancel a question, and a list was
 drawn scrolled down before its height was known.
 
+## After the command palette
+
+**Notes could not be written on a machine without `vi`** (reported by the user), if no editor was set: the reason was
+replaced at once by "Nothing was changed". Now `bibterm-tui` asks once which of the installed editors to use and remembers
+it, and the reason stays on the screen if one does not start. Tested with real vim, with an editor that does not exist,
+and with none set.
+
 ## After M8
 **Adding a PDF from arXiv could take more than 2 minutes** (reported by the user). doi.org sends arXiv's IDs to a service
 that then took 31 to 54 seconds, while bibterm gave up after 25 and tried three times. In the full-screen frontend,
