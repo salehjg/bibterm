@@ -117,6 +117,10 @@ TEST_CASE("nothing is lost if others write during a move") {
     {
         Engine create(from);
     }
+    // They write until some time after the move, however long it takes. The limit is for a test that fails.
+    const fs::path enough = folder.path / "enough";
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(40);
+    auto go_on = [&] { return !fs::exists(enough) && std::chrono::steady_clock::now() < limit; };
     std::vector<pid_t> writers;
     for (int w = 0; w < 4; ++w) {
         const pid_t child = fork();
@@ -124,10 +128,9 @@ TEST_CASE("nothing is lost if others write during a move") {
             // As a client does: when the engine says that it is unreachable, it takes a new one.
             std::ofstream confirmed(folder.path / ("confirmed" + std::to_string(w)));
             int written = 0;
-            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(2500);
-            while (std::chrono::steady_clock::now() < end) try {
+            while (go_on()) try {
                     Engine e(data_folder(from));
-                    for (; std::chrono::steady_clock::now() < end; ++written) {
+                    for (; go_on(); ++written) {
                         const std::string name = "w" + std::to_string(w) + "-" + std::to_string(written);
                         e.create("item", {{"citekey", name}, {"fields", {{"title", name}}}},
                                  json::array({{{"hash", store(e, name)}, {"name", "f.txt"}}}));
@@ -144,6 +147,9 @@ TEST_CASE("nothing is lost if others write during a move") {
         Engine(from).move(to, kGoOn);
     }
     const int64_t at_the_move = Engine(to).last_change();
+    for (int i = 0; i < 100 && Engine(to).last_change() < at_the_move + 50; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    std::ofstream(enough) << "\n";
     for (const pid_t writer : writers) waitpid(writer, nullptr, 0);
     Engine e(to);
     size_t count = 0;
@@ -154,7 +160,7 @@ TEST_CASE("nothing is lost if others write during a move") {
     }
     MESSAGE("confirmed writes checked: " << count);
     CHECK(count > 20);
-    CHECK(e.last_change() > at_the_move);  // they went on in the new place
+    CHECK(e.last_change() >= at_the_move + 50);  // they went on in the new place
     CHECK(e.check(false)["problems"].empty());
 }
 
