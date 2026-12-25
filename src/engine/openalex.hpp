@@ -13,14 +13,16 @@ class OpenAlex {
     // The ID there of an item, such as W2741809807. Throws not_found if it is not known.
     std::string find(const json& item);
 
-    // `wanted` can have "direction" (citing or cited), "query", "sort" (date or cited, with - for
-    // descending), "limit" and "cursor". Returns {"total", "works", "cursor"}; there is no cursor after the
-    // last page. A work is {"id": its DOI, if it has one, "record": {"type", "fields"}, "cited": by how
-    // many}.
+    // `wanted` can have "direction" (citing or cited), "query", "sort" (date, cited, title, author or
+    // journal, with - for descending), "limit" and "cursor". Returns {"total", "works", "cursor"}; there is
+    // no cursor after the last page. By author or journal, all come at once, but only the 1,000 newest;
+    // then "partial" is true. A
+    // work is {"id": its DOI, if it has one, "record": {"type", "fields"}, "cited": by how many}.
     json citations(const std::string& id, const json& wanted);
 
   private:
     json get(const std::string& path);  // null if there is no such thing
+    json sorted_here(const std::string& id, json wanted, const std::string& column);
 
     Fetch fetch_;
     Headers headers_;

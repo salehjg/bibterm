@@ -9,6 +9,7 @@ Citations::Citations(json wanted) : wanted_(std::move(wanted)) {
 json Citations::next(Client& client) {
     const json page = client.call("item.citations", wanted_);
     total = page["total"];
+    partial = page.value("partial", false);
     left_out += page["left_out"].get<size_t>();
     more_ = page.contains("cursor");
     if (more_) wanted_["cursor"] = page["cursor"];

@@ -4,11 +4,12 @@
 #include <map>
 #include <set>
 
+#include "core/fold.hpp"
 #include "core/versions.hpp"
 
 namespace bt {
 
-static constexpr int kVersion = 2;  // raise it when the tables below change; the index is then rebuilt
+static constexpr int kVersion = 3;  // raise it when the tables below change; the index is then rebuilt
 
 static std::unique_ptr<Sqlite> open_index(const fs::path& path) {
     auto sql = std::make_unique<Sqlite>(path, false);
@@ -24,7 +25,8 @@ static std::unique_ptr<Sqlite> open_index(const fs::path& path) {
                 DROP TABLE IF EXISTS item; DROP TABLE IF EXISTS words; DROP TABLE IF EXISTS state;
                 DROP TABLE IF EXISTS task;
                 CREATE TABLE item (rowid INTEGER PRIMARY KEY, id TEXT UNIQUE, library TEXT, type TEXT, citekey TEXT,
-                    title TEXT, author TEXT, date TEXT, added TEXT, modified TEXT, trashed INT, conflict INT, json TEXT);
+                    title TEXT, author TEXT, date TEXT, added TEXT, modified TEXT, trashed INT, conflict INT, json TEXT,
+                    by_title TEXT, by_author TEXT, by_journal TEXT);
                 CREATE VIRTUAL TABLE words USING fts5(title, author, other, note, text,
                     content='', contentless_delete=1, tokenize='unicode61 remove_diacritics 2');
                 CREATE TABLE task (item TEXT, kind TEXT, key TEXT, name TEXT, after INT, PRIMARY KEY (item, kind, key));
@@ -165,11 +167,12 @@ void SearchIndex::index(const std::string& id) {
         std::ranges::any_of(item->at("files"), [](auto& f) { return current_versions(f).size() > 1; });
     sql_->run(
         "INSERT INTO item (id, library, type, citekey, title, author, date, added, modified, trashed, "
-        "conflict, json) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "conflict, json, by_title, by_author, by_journal) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         id, item->value("library", ""), item->value("type", ""), item->value("citekey", ""), field("title"),
         field("author"), field("date"), item->value("created", ""), item->value("modified", ""),
-        item->value("trashed", false) ? 1 : 0, conflict ? 1 : 0, text(*item));
+        item->value("trashed", false) ? 1 : 0, conflict ? 1 : 0, text(*item), sort_key(field("title")),
+        sort_key(field("author")), sort_key(field(fields.contains("journal") ? "journal" : "booktitle")));
     sql_->run(
         "INSERT INTO words (rowid, title, author, other, note, text) "
         "VALUES ((SELECT rowid FROM item WHERE id = ?), ?, ?, ?, ?, ?)",
@@ -184,15 +187,18 @@ static Statement select(Sqlite& sql, const std::string& before, const Query& que
 }
 
 json SearchIndex::search(const Query& query, const std::string& sort, int limit, int offset) {
-    static const std::set<std::string> columns{"title",    "author",  "date", "added",
-                                               "modified", "citekey", "type"};
+    static const std::map<std::string, std::string> columns{
+        {"title", "by_title"}, {"author", "by_author"},  {"journal", "by_journal"}, {"date", "date"},
+        {"added", "added"},    {"modified", "modified"}, {"citekey", "citekey"},    {"type", "type"}};
     const bool descending = sort.starts_with('-');
-    const std::string column = descending ? sort.substr(1) : sort;
-    if (!columns.contains(column)) throw Error("invalid", "cannot sort by " + column);
+    const auto found = columns.find(sort.substr(descending));
+    if (found == columns.end()) throw Error("invalid", "cannot sort by " + sort.substr(descending));
+    const std::string column = found->second;
     return healing([&]() -> json {
         json items = json::array();
         auto row = select(*sql_, "SELECT json FROM item", query,
-                          "ORDER BY " + column + " COLLATE NOCASE" + (descending ? " DESC" : "") +
+                          "ORDER BY " + column + " = '', " + column + " COLLATE NOCASE" +
+                              (descending ? " DESC" : "") +  // those without it come last either way
                               ", citekey, rowid LIMIT ? OFFSET ?");
         row.bind(limit, offset);
         while (row.step()) items.push_back(json::parse(row.str(0)));

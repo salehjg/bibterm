@@ -36,6 +36,13 @@ bibterm citing cited solvers --to Else --limit 2 --all > /dev/null
 [ "$(bibterm --json ls | grep -c '"citekey"')" = 4 ] || fail "something was added twice"
 has "$(bibterm coll ls)" "Else  2"
 
+step "sort them"
+has "$(bibterm citing cited --sort author --limit 1 < /dev/null)" "1. Li (20"
+has "$(bibterm ls --sort=-title | head -1)" "Work"
+
+step "an item without files opens its web page"
+[ "$(bibterm open cited --with echo 2> /dev/null)" = "https://doi.org/10.1000/cited" ] || fail "not its DOI"
+
 step "the key is not stored"
 if grep -rqa "my-secret" .local; then fail "the key is in the data"; fi
 

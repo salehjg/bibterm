@@ -17,6 +17,12 @@ inline ftxui::Element words(const std::string& s) { return ftxui::text(s); }
 
 class App;
 
+// A way to sort a list. `usual` and `reversed` say in words what the two directions mean.
+struct Order {
+    std::string id, label, usual, reversed;
+    bool descending = false;  // as usual
+};
+
 struct Row {
     std::string id, text;
     std::string note = "";  // on the right
@@ -39,7 +45,11 @@ class List : public std::enable_shared_from_this<List> {
     virtual ftxui::Elements details() const { return {}; }
 
     bool handle(Action action);
+    virtual std::vector<Order> orders() const { return {}; }  // the first one is used at the start
     void search(const std::string& query);
+    void sort_by(const std::string& order);  // the same one again: the other direction
+    std::string order_text() const;          // "by year, newest first"
+    bool is_order(const std::string& id) const { return order().id == id; }
     const std::string& query() const { return query_; }
     const std::vector<Row>& rows() const { return rows_; }
     const Row* current() const { return cursor_ < rows_.size() ? &rows_[cursor_] : nullptr; }
@@ -53,6 +63,8 @@ class List : public std::enable_shared_from_this<List> {
     void show_matching(const std::vector<Row>& all);  // for lists that are searched here
     void unmark(const std::string& id) { marked_.erase(id); }
     void move_to(size_t row);
+    Order order() const;
+    std::string sort_key() const { return (order().descending != reversed_ ? "-" : "") + order().id; }
 
     App& app_;
     std::vector<Row> rows_;
@@ -63,6 +75,8 @@ class List : public std::enable_shared_from_this<List> {
     size_t height() const { return static_cast<size_t>(std::max(box_.y_max - box_.y_min + 1, 1)); }
 
     size_t cursor_ = 0, top_ = 0;
+    std::string order_;  // empty: the first one
+    bool reversed_ = false;
     std::map<std::string, Row> marked_;  // also those that a search hides
     ftxui::Box box_;
 };

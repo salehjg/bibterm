@@ -13,6 +13,7 @@ class Citations {
 
     bool more() const { return more_; }
     json next(Client& client);       // the next works; some pages have none that are new
+    bool partial = false;            // there are so many that only the newest 1,000 could be sorted
     size_t total = 0, left_out = 0;  // left out so far, because they are here already
 
   private:

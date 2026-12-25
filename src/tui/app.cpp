@@ -162,6 +162,10 @@ bool App::act(Action action) {
             cancel_ = [search, before = here.query()] { search(before); };
             return true;
         }
+        case Action::sort:
+            if (here.orders().empty()) return false;
+            open(std::make_shared<Orders>(*this, self));
+            return true;
         case Action::command:
             prompt(":", "", [this](const std::string& text) { run_command(text); });
             return true;

@@ -777,11 +777,15 @@ list and adds only what is special about it:
 | List | What its own keys do |
 |---|---|
 | Collections, saved searches, trash | Add, rename, remove a collection |
-| Items | Open, note, edit, tags, add, put into, remove, undo, citations, identify |
+| Items | Open, files, note, edit, tags, add, put into, remove, undo, citations, identify |
 | Files of an item | Open, edit a note, attach, remove |
-| Works that cite an item, or that it cites | Add the marked ones here, open the web page, sort by citations |
-| Choosing a collection; suggestions; the help | Take the current line |
+| Works that cite an item, or that it cites | Add the marked ones here, open the web page |
+| Choosing a collection or an order; suggestions; the help | Take the current line |
 
+- **Every list can be sorted.** `s` shows all the ways, and the same one again reverses it. Accents and capitals make no
+  difference, and entries without the value come last. OpenAlex cannot sort by author or journal, so the engine does
+  it with the 1,000 newest works and says so if there are more.
+- **An item without files opens its web page**, by DOI, arXiv ID or address. `f` always shows its files, to attach some.
 - **It never waits for the engine.** Requests run beside it, and a newer search replaces one that has not started.
   What asks services on the internet has a connection of its own, and the top line shows it until it is done.
 - **It follows changes by others.** A second connection reports them, and the cursor stays on its line.

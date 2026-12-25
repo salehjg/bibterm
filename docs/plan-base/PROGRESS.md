@@ -33,6 +33,14 @@ nothing else worked in the meantime.
 | A service that does not answer | Asked three times | Asked once, then the other source; after 30 s the item is added and identified in the background |
 | Other keys while something is looked up | Waited | Work; the top line shows what is not finished |
 
+**Sorting and items without files** (asked for by the user):
+
+| Check | Result |
+|---|---|
+| Items by date added, title, author, year, journal, type, citation key, last change; files and citing works in their own ways; each also reversed | The right order, with accents and without the value at the end |
+| 1,795 works that cite a paper, by author, from the real OpenAlex | 13 s, and a remark that only the newest 1,000 are sorted. 27 works: at once |
+| Enter, `→` or `o` on an item without files | Opens its DOI, arXiv page or address. Only web addresses are ever opened |
+
 ## M8: what was checked
 
 | Check | Result |

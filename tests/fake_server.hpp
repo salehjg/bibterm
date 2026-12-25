@@ -93,15 +93,21 @@ class FakeServer {
         for (int i = 0; filter.starts_with("cites:W1") && i < 250; ++i) {
             const char* topic = i % 3 == 0 ? "solvers" : i % 3 == 1 ? "graphs" : "weather";
             if (wanted.find_first_not_of(' ') != wanted.npos && wanted.find(topic) == wanted.npos) continue;
-            works.push_back({{"title", "Work " + std::to_string(i) + " about " + topic},
-                             {"type", "article"},
-                             {"publication_date", std::to_string(2026 - i / 25) + "-01-02"},
-                             {"cited_by_count", i},
-                             {"authorships", {{{"author", {{"display_name", "Ann van Test"}}}}}},
-                             {"abstract_inverted_index", {{"All", {0}}, {"about", {1}}, {topic, {2, 3}}}},
-                             {"primary_location",
-                              {{"landing_page_url", "https://example.org/" + std::to_string(i)},
-                               {"source", {{"type", "journal"}, {"display_name", "Journal of Tests"}}}}}});
+            works.push_back(
+                {{"title", "Work " + std::to_string(i) + " about " + topic},
+                 {"type", "article"},
+                 {"publication_date", std::to_string(2026 - i / 25) + "-01-02"},
+                 {"cited_by_count", i},
+                 {"authorships",
+                  {{{"author",
+                     {{"display_name", i < 200 ? "Ann van Test"
+                                       : i % 2 ? "Wei Li"
+                                               : "Bo Liang"}}}}}},
+                 {"abstract_inverted_index", {{"All", {0}}, {"about", {1}}, {topic, {2, 3}}}},
+                 {"primary_location",
+                  {{"landing_page_url", "https://example.org/" + std::to_string(i)},
+                   {"source",
+                    {{"type", "journal"}, {"display_name", i < 200 ? "Journal of Tests" : "Annals"}}}}}});
         }
         if (r.get_param_value("sort") == "cited_by_count:desc") std::reverse(works.begin(), works.end());
         const std::string cursor = r.get_param_value("cursor");

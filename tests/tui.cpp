@@ -158,6 +158,7 @@ TEST_CASE("the same keys work in every list") {
                                                        {"l/delta\nl", "epsilon", 1},   // files
                                                        {"l/delta\nc", "solvers", 84},  // works that cite it
                                                        {"lp", "alpha", 1},     // choosing a collection
+                                                       {"ls", "year", 1},      // the ways to sort
                                                        {"?", "scroll", 2}}) {  // the help
         INFO(keys);
         t.start();
@@ -204,9 +205,9 @@ TEST_CASE("works that cite an item are searched, marked and added") {
     Terminal t;
     const json item = t.add("The cited one", "HPC/GPU", {{"doi", "10.1000/cited"}});
     t.start();
-    CHECK(has(t.press("jjl"), "HPC/GPU, newest first  1/1"));
+    CHECK(has(t.press("jjl"), "HPC/GPU, by date added, newest first  1/1"));
     std::string screen = t.press("c");
-    CHECK(has(screen, "Works that cite anoncited, newest first  1/250"));
+    CHECK(has(screen, "Works that cite anoncited, by date, newest first  1/250"));
     CHECK(has(screen, "van Test (2026) Work 0 about solvers"));
     CHECK(has(screen, "All about solvers solvers"));  // the details
     t.press("G");
@@ -222,11 +223,12 @@ TEST_CASE("works that cite an item are searched, marked and added") {
     CHECK_FALSE(has(screen, "Work 1 about graphs"));
     screen = t.press("", {kEscape});
     CHECK(has(screen, "1/248"));
-    CHECK(has(t.press("s"), "most cited first"));
+    t.press("sj", {kEnter});
+    CHECK(has(t.screen(), "by citations, most cited first"));
     CHECK(t.app->list().current()->data["cited"] == 249);
     t.press("oy");
     CHECK(t.shown == std::vector<std::string>{"https://example.org/249"});
-    CHECK(has(t.press("h"), "HPC/GPU, newest first  "));
+    CHECK(has(t.press("h"), "HPC/GPU, by date added, newest first  "));
     CHECK(t.app->list().rows().size() == 3);
     // They are left out the next time, but not in another collection, where they are not added twice.
     t.press("/title:cited", {kEnter});
@@ -303,6 +305,70 @@ TEST_CASE("items are changed with the keyboard") {
     CHECK_FALSE(t.ended);
     t.press("qq");
     CHECK(t.ended);
+}
+
+TEST_CASE("every list can be sorted in all its ways") {
+    Terminal t;
+    const json item = t.add(
+        "Zebra", "A", {{"doi", "10.1000/cited"}, {"author", {"Li, B."}}, {"date", "2001"}, {"journal", "A"}});
+    t.add("Ant", "A", {{"author", {"Müller, A."}}, {"date", "1999"}, {"journal", "B"}});
+    for (auto name : {"b.txt", "a.txt"}) {
+        std::ofstream(t.folder.path / "upload") << std::string(name[0] == 'b' ? 3000 : 10, 'x');
+        t.client->call("file.add", {{"item", item["id"]},
+                                    {"file",
+                                     {{"hash", t.client->upload(t.folder.path / "upload")},
+                                      {"name", name},
+                                      {"role", "attachment"}}}});
+    }
+    t.start();
+    auto first = [&](const std::string& way) {
+        t.press("s/" + way, {kEnter, kEnter});
+        return t.app->list().rows()[0].text;
+    };
+    t.press("l");
+    CHECK(first("title") == "Müller (1999) Ant");
+    CHECK(first("title") == "Li (2001) Zebra");  // the same again reverses
+    CHECK(has(t.screen(), "by title, Z to A"));
+    CHECK(first("author") == "Li (2001) Zebra");
+    CHECK(first("year") == "Li (2001) Zebra");
+    CHECK(first("year") == "Müller (1999) Ant");
+    CHECK(first("journal") == "Li (2001) Zebra");
+    CHECK(has(t.press("s"), "now: by journal, A to Z"));
+    t.press("h/zebra", {kEnter});
+    t.press("f");
+    CHECK(t.app->list().rows()[0].text == "b.txt");  // as they were added
+    CHECK(first("name") == "a.txt");
+    CHECK(first("size") == "b.txt");
+    CHECK(first("size") == "a.txt");
+    t.press("hc");
+    CHECK(first("author") == "Li (2018) Work 201 about solvers");
+    CHECK(first("title") == "van Test (2026) Work 0 about solvers");
+    CHECK(has(t.press("hhs"), "does nothing here"));  // the collections are a tree
+}
+
+TEST_CASE("an item without files opens its web page") {
+    Terminal t;
+    t.add("With a DOI", "A", {{"doi", "10.1000/cited"}});
+    t.add("Preprint", "B", {{"eprint", "2101.00001"}});
+    t.add("Nothing", "C", {{"url", "file:///etc/passwd"}});
+    t.start();
+    t.press("l/with", {kEnter, kEnter});
+    CHECK(has(t.screen(), "so this opened https://doi.org/10.1000/cited"));
+    t.press("/preprint", {kEnter, Event::ArrowRight});
+    t.press("o");
+    CHECK(t.shown == std::vector<std::string>{"https://doi.org/10.1000/cited",
+                                              "https://arxiv.org/abs/2101.00001",
+                                              "https://arxiv.org/abs/2101.00001"});
+    t.press("/nothing", {kEnter, kEnter});  // only web pages are opened
+    CHECK(t.shown.size() == 3);
+    CHECK(has(t.screen(), "Files of anonnothing"));
+    // A file can still be attached, and then Enter shows the files.
+    std::ofstream(t.folder.path / "paper.txt") << "text";
+    t.press("h/with", {kEnter});
+    t.press("fa" + (t.folder.path / "paper.txt").string(), {kEnter});
+    t.press("h", {kEnter});
+    CHECK(has(t.screen(), "paper.txt"));
+    CHECK(t.shown.size() == 3);
 }
 
 TEST_CASE("slow work does not hold up the rest") {

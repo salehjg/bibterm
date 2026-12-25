@@ -23,32 +23,33 @@ class Collections : public List {
 class Items : public List {
   public:
     using List::List;
-    std::string title() const override { return app_.place().name + ", " + order(); }
+    std::string title() const override { return app_.place().name + ", " + order_text(); }
     std::vector<Action> actions() const override;
     void load() override;
     void more() override;
     void rest() override;
     bool act(Action action) override;
     ftxui::Elements details() const override;
+    std::vector<Order> orders() const override;
     void restart();  // for another place
 
   private:
-    std::string order() const;
     json wanted() const;
     void fetch(size_t from, size_t count, bool to_the_end = false);
     void add(const std::string& source);
     void edit(const json& item);
     void remove();
     void tag(const std::string& tags);
-
-    size_t sort_ = 0;
 };
 
 // The files and notes of an item.
 class Files : public List {
   public:
     Files(App& app, const json& item) : List(app), item_(item) {}
-    std::string title() const override { return "Files of " + item_["citekey"].get<std::string>(); }
+    std::string title() const override {
+        return "Files of " + item_["citekey"].get<std::string>() + ", " + order_text();
+    }
+    std::vector<Order> orders() const override;
     std::vector<Action> actions() const override;
     void load() override;
     bool act(Action action) override;
@@ -67,6 +68,7 @@ class Works : public List {
     void load() override;
     void more() override;
     bool act(Action action) override;
+    std::vector<Order> orders() const override;
     bool search_while_typing() const override { return false; }  // each search counts at OpenAlex
     ftxui::Elements details() const override;
 
@@ -76,8 +78,9 @@ class Works : public List {
     json item_;
     std::string direction_;
     Place place_;  // where works are added
-    bool most_cited_ = false, loading_ = false;
+    bool loading_ = false;
     size_t left_out_ = 0;
+    bool partial_ = false;              // not all of them could be sorted
     std::shared_ptr<Citations> pages_;  // while loading, only the job uses it
 };
 
@@ -110,6 +113,19 @@ class Suggestions : public List {
     void accept(const std::string& id);
 
     json item_;
+};
+
+// The ways to sort another list.
+class Orders : public List {
+  public:
+    Orders(App& app, std::shared_ptr<List> target) : List(app), target_(std::move(target)) {}
+    std::string title() const override { return "Sort by; the same again reverses"; }
+    std::vector<Action> actions() const override { return {Action::into, Action::back}; }
+    void load() override;
+    bool act(Action action) override;
+
+  private:
+    std::shared_ptr<List> target_;
 };
 
 class Help : public List {

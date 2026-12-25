@@ -50,6 +50,16 @@ void close(Workspace& workspace, const json& copy) {
 }
 
 void open_file() {
+    if (file_name.empty() && !only_path) try {
+            const json record = item_record(item);
+            const std::string page = web_address(record);
+            if (record["files"].empty() && !page.empty()) {
+                std::cerr << "It has no files; opening " << page << "\n";
+                return run(program.empty() ? "xdg-open" : program, page);
+            }
+        } catch (const Error& e) {
+            if (e.code != "unreachable") throw;  // else there may be a copy on this machine
+        }
     Workspace workspace;
     const Opened opened = open_copy(kConnect, workspace, item, file_name);
     remark(opened);
@@ -277,7 +287,8 @@ void add_file_commands(CLI::App& app) {
     c->add_option("-o,--output", target, "Where to put it");
     c->add_option("--version-id", version_id, "An older version; see: bibterm versions");
     c->callback(get_file);
-    c = command("open", "Open a file for reading or annotating", which);
+    c = command("open", "Open a file for reading or annotating; without files, the web page of the item",
+                which);
     c->add_option("--with", program, "Program to use instead of the usual one");
     c->add_flag("--path", only_path, "Only print where the copy is");
     c->callback(open_file);

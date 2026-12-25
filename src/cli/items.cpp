@@ -164,6 +164,7 @@ void show_citations(const CitationOptions& o) {
             std::cout << std::setw(4) << ++number << ". " << bold(headline(work["record"])) << "\n      "
                       << work_details(work) << "\n";
         std::cout << works.size() << " shown of " << citations.total;
+        if (citations.partial) std::cout << ", sorted from the newest 1,000";
         if (citations.left_out) std::cout << "; left out " << citations.left_out << " that are here already";
         std::cout << "\n";
     }
@@ -208,7 +209,7 @@ void add_item_commands(CLI::App& app) {
             ->alias("ls");
     c->add_option("query", values);
     c->add_option("--sort", sort,
-                  "title, author, date, added, modified, citekey or type; - in front reverses");
+                  "title, author, date, journal, type, citekey, added or modified; - in front reverses");
     c->add_option("--limit", limit, "Show at most this many; -1 for all");
     c->callback([] {
         const json found =
@@ -284,7 +285,7 @@ void add_item_commands(CLI::App& app) {
         c->add_option("--to", citing.collection,
                       "Leave out what this collection has, and add to it; without it, the library counts");
         c->add_option("--lib", citing.library, "Library");
-        c->add_option("--sort", citing.sort, "date or cited; - in front reverses");
+        c->add_option("--sort", citing.sort, "date, cited, title, author or journal; - in front reverses");
         c->add_option("--limit", citing.limit, "Show at most this many");
         c->add_flag("--all", citing.all, "Add all that are shown, without asking");
         c->footer(

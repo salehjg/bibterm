@@ -166,20 +166,55 @@ std::string OpenAlex::find(const json& item) {
     throw Error("not_found", "OpenAlex does not know this work");
 }
 
+// OpenAlex cannot do this, so it is done with the newest ones.
+json OpenAlex::sorted_here(const std::string& id, json wanted, const std::string& column) {
+    const bool descending = wanted["sort"].get<std::string>().starts_with('-');
+    wanted["sort"] = "-date";
+    wanted["limit"] = 100;
+    wanted.erase("cursor");
+    json out;
+    std::vector<std::pair<std::string, json>> works;
+    for (int page = 0; page < 10 && (page == 0 || out.contains("cursor")); ++page) {
+        if (page > 0) wanted["cursor"] = out["cursor"];
+        out = citations(id, wanted);
+        for (auto& work : out["works"]) {
+            const json& fields = work["record"]["fields"];
+            std::string words;
+            if (column == "author")
+                for (const std::string name : fields.value("author", json::array())) words += name + " ";
+            else
+                words = fields.value("journal", fields.value("booktitle", ""));
+            works.emplace_back(sort_key(words), work);
+        }
+    }
+    std::ranges::stable_sort(works, [&](auto& a, auto& b) {
+        if (a.first.empty() || b.first.empty())
+            return !a.first.empty() && b.first.empty();  // these come last
+        return descending ? a.first > b.first : a.first < b.first;
+    });
+    out["partial"] = out.contains("cursor");
+    out.erase("cursor");
+    out["works"] = json::array();
+    for (auto& [key, work] : works) out["works"].push_back(work);
+    return out;
+}
+
 json OpenAlex::citations(const std::string& id, const json& wanted) {
     const std::string direction = wanted.value("direction", "citing"), query = wanted.value("query", ""),
                       sort = wanted.value("sort", "-date"), cursor = wanted.value("cursor", "*"),
                       column = sort.substr(sort.starts_with('-'));
     if (direction != "citing" && direction != "cited")
         throw Error("invalid", "unknown direction: " + direction);
-    if (column != "date" && column != "cited") throw Error("invalid", "cannot sort by " + column);
+    static const std::map<std::string, std::string> columns{
+        {"date", "publication_date"}, {"cited", "cited_by_count"}, {"title", "display_name"}};
+    if (column == "author" || column == "journal") return sorted_here(id, wanted, column);
+    if (!columns.contains(column)) throw Error("invalid", "cannot sort by " + column);
     const int limit = std::clamp(wanted.value("limit", 100), 1, 100);
     const json answer =
         get("?filter=" + std::string(direction == "citing" ? "cites:" : "cited_by:") + id +
             (query.empty() ? "" : ",title_and_abstract.search:" + url_encoded(words_only(query))) +
-            "&sort=" + (column == "date" ? "publication_date" : "cited_by_count") +
-            (sort.starts_with('-') ? ":desc" : ":asc") + "&per_page=" + std::to_string(limit) +
-            "&cursor=" + url_encoded(cursor) +
+            "&sort=" + columns.at(column) + (sort.starts_with('-') ? ":desc" : ":asc") +
+            "&per_page=" + std::to_string(limit) + "&cursor=" + url_encoded(cursor) +
             "&select=doi,title,publication_date,type,authorships,primary_location,locations,biblio,"
             "cited_by_count,abstract_inverted_index");
     json out{{"total", part(answer, "meta").value("count", 0)}, {"works", json::array()}};

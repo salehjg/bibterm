@@ -84,11 +84,13 @@ Collections on the left, items on the right, their details below. The same keys 
 | Key | |
 |---|---|
 | `j` `k`, arrows, `g` `G`, `^D` `^U` | Move |
-| `l` or Enter, `h` | Go in, go back |
+| `l` or Enter, `h` | Go in, go back. An item without files opens its web page |
 | `/` | Search |
 | `Space`, `v` | Mark a line, mark all |
 | `a` | Add here: a DOI or file, or the marked works |
 | `c`, `C` | Works that cite this item, or that it cites |
+| `s` | Sort: by author, title, year, journal and more; the same again reverses |
+| `f` | The files of an item, also to attach some |
 | `o` `n` `e` `t` | Open the file, write a note, edit the fields, change tags |
 | `p` `d` `u` | Put into a collection, remove, undo |
 | `:` | Any `bibterm` command, with `%` for the current item |

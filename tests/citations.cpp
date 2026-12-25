@@ -63,6 +63,14 @@ TEST_CASE("works that cite an item are found, and what is here is left out") {
     CHECK(seen == 250);
     CHECK(ask({{"sort", "-cited"}, {"limit", 1}})["works"][0]["cited"] == 249);
     CHECK(ask({{"query", "weather, or so"}})["total"] == 83);
+    for (auto [sort, author] :
+         {std::pair{"author", "Li, Wei"}, {"-author", "van Test, Ann"}, {"journal", "Liang, Bo"}}) {
+        page = ask({{"sort", sort}, {"limit", 5}});
+        CHECK(page["works"].size() == 250);  // all at once
+        CHECK_FALSE(page.contains("cursor"));
+        CHECK(page["partial"] == false);
+        CHECK(page["works"][0]["record"]["fields"]["author"][0] == author);
+    }
     CHECK(ask({{"direction", "cited"}})["total"] == 0);
 
     // Added to a collection. It has no DOI, so what OpenAlex says has to do.
@@ -165,6 +173,56 @@ TEST_CASE("a work is recognized in all its forms") {
         CHECK(added.contains("publisher") != without);
         CHECK(added.contains("volume") == without);
     }
+}
+
+TEST_CASE("of very many works, the newest ones are sorted by author") {
+    Folder folder;
+    Engine e(folder);
+    const json item = make(e, "Famous", {{"fields", {{"doi", "10.1000/famous"}}}});
+    int pages = 0;
+    e.fetch = [&](const std::string& url, const Headers&) -> Response {
+        if (url.find("/works/") != url.npos) return {200, R"({"id": "https://openalex.org/W5"})"};
+        ++pages;
+        json works = json::array();
+        for (int i = 0; i < 100; ++i) {
+            json one = work("Work " + std::to_string(pages * 100 + i), "", "");
+            one["authorships"][0]["author"]["display_name"] =
+                i ? "Zoe Last" : "Ann First" + std::to_string(9 - pages % 10);
+            if (i == 99) one["authorships"] = json::array();
+            works.push_back(one);
+        }
+        return {200, json{{"meta", {{"count", 5000}, {"next_cursor", "next"}}}, {"results", works}}.dump()};
+    };
+    const json found = e.citations(item["id"], {{"sort", "author"}});
+    CHECK(pages == 10);
+    CHECK(found["total"] == 5000);
+    CHECK(found["works"].size() == 1000);
+    CHECK(found["partial"] == true);
+    CHECK(found["works"][0]["record"]["fields"]["author"][0] == "First0, Ann");
+    CHECK_FALSE(found["works"][999]["record"]["fields"].contains("author"));  // at the end
+}
+
+TEST_CASE("items are sorted as people expect") {
+    Folder folder;
+    Engine e(folder);
+    for (std::string author : {"Zorn, M.", "Öz, A.", "Liang, A.", "Li, Wei", "{van Dam}", ""})
+        make(e, author.empty() ? "nobody" : "\"" + author,
+             {{"fields", {{"author", author.empty() ? json() : json::array({author})}}}});
+    auto order = [&](const std::string& sort) {
+        std::string out;
+        const json found = e.search("", sort, -1, 0);
+        for (auto& item : found["items"])
+            out += item["fields"].contains("author")
+                       ? item["fields"]["author"][0].get<std::string>().substr(0, 3) + "|"
+                       : "-";
+        return out;
+    };
+    CHECK(order("author") == "Li,|Lia|Öz|{va|Zor|-");
+    CHECK(order("-author") == "Zor|{va|Öz|Lia|Li,|-");  // without an author: last either way
+    CHECK(order("title") == "Li,|Lia|-Öz|{va|Zor|");
+    for (auto sort : {"date", "journal", "type", "citekey", "added", "modified"})
+        CHECK(order(sort).size() > 10);
+    CHECK(code_of([&] { order("color"); }) == "invalid");
 }
 
 TEST_CASE("the tree of collections counts items once") {

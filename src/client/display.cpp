@@ -22,6 +22,17 @@ std::string headline(const json& record) {
     return (who.empty() ? "" : who + " ") + (year.empty() ? "" : "(" + year + ") ") + field("title");
 }
 
+std::string web_address(const json& record) {
+    auto field = [&](const char* name) { return plain(record["fields"].value(name, json())); };
+    auto address = [](const std::string& s) { return s.starts_with("http://") || s.starts_with("https://"); };
+    if (const std::string doi = field("doi"); !doi.empty())
+        return address(doi) ? doi : "https://doi.org/" + doi;
+    if (const std::string arxiv = field("eprint"); !arxiv.empty() && lower(field("archiveprefix")) != "hal")
+        return "https://arxiv.org/abs/" + arxiv;
+    const std::string url = field("url");
+    return address(url) ? url : "";
+}
+
 std::string size_text(const json& version) {
     return std::to_string((version["size"].get<uint64_t>() + 1023) / 1024) + " KB";
 }

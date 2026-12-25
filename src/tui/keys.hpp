@@ -26,6 +26,7 @@ enum class Action {
     sort,
     reload,
     open,
+    files,
     note,
     edit,
     tag,

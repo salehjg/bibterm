@@ -84,6 +84,24 @@ void List::search(const std::string& query) {
     load();
 }
 
+Order List::order() const {
+    const auto all = orders();
+    const auto found = std::ranges::find(all, order_, &Order::id);
+    return found != all.end() ? *found : all.empty() ? Order{} : all[0];
+}
+
+std::string List::order_text() const {
+    return "by " + order().label + ", " + (reversed_ ? order().reversed : order().usual);
+}
+
+void List::sort_by(const std::string& id) {
+    reversed_ = is_order(id) && !reversed_;
+    order_ = id;
+    cursor_ = top_ = 0;
+    rows_.clear();
+    load();
+}
+
 std::vector<Row> List::chosen() const {
     std::vector<Row> out;
     for (auto& [id, row] : marked_) out.push_back(row);

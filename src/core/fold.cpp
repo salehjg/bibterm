@@ -31,17 +31,22 @@ struct Tokenizer {
 
 }  // namespace
 
-std::string fold(const std::string& text) {
+static std::string words(const std::string& text, const std::string& separator) {
     static const Tokenizer tokenizer;
-    std::string out;
+    std::pair<std::string, const std::string&> out{"", separator};
     auto add = [](void* target, int, const char* token, int size, int, int) {
-        static_cast<std::string*>(target)->append(token, static_cast<size_t>(size));
+        auto& [all, between] = *static_cast<decltype(out)*>(target);
+        if (!all.empty()) all += between;
+        all.append(token, static_cast<size_t>(size));
         return SQLITE_OK;
     };
     tokenizer.functions.xTokenize(tokenizer.self, &out, FTS5_TOKENIZE_DOCUMENT, text.c_str(),
                                   static_cast<int>(text.size()), add);
-    return out;
+    return out.first;
 }
+
+std::string fold(const std::string& text) { return words(text, ""); }
+std::string sort_key(const std::string& text) { return words(text, " "); }
 
 size_t weight(const std::string& folded) {
     size_t total = 0;

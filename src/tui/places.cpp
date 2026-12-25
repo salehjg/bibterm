@@ -5,6 +5,7 @@
 
 #include "client/display.hpp"
 #include "client/editing.hpp"
+#include "core/fold.hpp"
 #include "core/versions.hpp"
 
 namespace bt {
@@ -188,13 +189,16 @@ bool Collections::act(Action action) {
 
 // ---------- Items ----------
 
-static const std::vector<std::pair<std::string, std::string>> kOrders{{"-added", "newest first"},
-                                                                      {"title", "by title"},
-                                                                      {"author", "by author"},
-                                                                      {"-date", "by year"},
-                                                                      {"-modified", "last changed first"}};
-
-std::string Items::order() const { return kOrders[sort_].second; }
+std::vector<Order> Items::orders() const {
+    return {{"added", "date added", "newest first", "oldest first", true},
+            {"title", "title", "A to Z", "Z to A"},
+            {"author", "author", "A to Z", "Z to A"},
+            {"date", "year", "newest first", "oldest first", true},
+            {"journal", "journal", "A to Z", "Z to A"},
+            {"type", "type", "A to Z", "Z to A"},
+            {"citekey", "citation key", "A to Z", "Z to A"},
+            {"modified", "last change", "newest first", "oldest first", true}};
+}
 
 std::vector<Action> Items::actions() const {
     return {Action::into, Action::open, Action::note, Action::add, Action::citing, Action::put, Action::tag};
@@ -208,7 +212,7 @@ void Items::restart() {
 
 json Items::wanted() const {
     const std::string place = app_.place().query;
-    return {{"query", place + (query_.empty() ? "" : " (" + query_ + ")")}, {"sort", kOrders[sort_].first}};
+    return {{"query", place + (query_.empty() ? "" : " (" + query_ + ")")}, {"sort", sort_key()}};
 }
 
 void Items::fetch(size_t from, size_t count, bool to_the_end) {
@@ -359,20 +363,25 @@ bool Items::act(Action action) {
                     [this](const std::string& source) { add(source); });
         return true;
     }
-    if (action == Action::sort) {
-        sort_ = (sort_ + 1) % kOrders.size();
-        load();
-        return true;
-    }
     if (!current()) return false;
     const json item = current()->data;
     switch (action) {
-        case Action::into:
+        case Action::files:
             app_.open(std::make_shared<Files>(app_, item));
             return true;
-        case Action::open:
-            open_file(app_, item["id"], "");
+        case Action::into:
+        case Action::open: {
+            const std::string page = web_address(item);
+            if (item["files"].empty() && !page.empty()) {
+                app_.show(page);
+                app_.say("It has no files, so this opened " + page + "; f lists its files, to attach some");
+            } else if (action == Action::open && !item["files"].empty()) {
+                open_file(app_, item["id"], "");
+            } else {
+                app_.open(std::make_shared<Files>(app_, item));
+            }
             return true;
+        }
         case Action::note:
             write_note(app_, item["id"], "");
             return true;
@@ -441,9 +450,31 @@ void Files::load() {
                                               plain(current.back()["time"]).substr(0, 10),
                                           file});
                       }
+                      const std::string key = self->sort_key(), column = key.substr(key.starts_with('-'));
+                      auto value = [&](const Row& row) -> json {
+                          const json newest = current_versions(row.data).back();
+                          return column == "name"   ? json(bt::sort_key(row.text))
+                                 : column == "size" ? newest["size"]
+                                 : column == "kind" ? row.data["role"]
+                                                    : newest["time"];
+                      };
+                      if (column != "added")
+                          std::ranges::stable_sort(rows, [&](auto& a, auto& b) {
+                              return key == column ? value(a) < value(b) : value(b) < value(a);
+                          });
+                      else if (key != column)
+                          std::ranges::reverse(rows);
                       self->show_matching(rows);
                   };
               });
+}
+
+std::vector<Order> Files::orders() const {
+    return {{"added", "date added", "oldest first", "newest first"},
+            {"changed", "last change", "newest first", "oldest first", true},
+            {"name", "name", "A to Z", "Z to A"},
+            {"size", "size", "largest first", "smallest first", true},
+            {"kind", "kind", "A to Z", "Z to A"}};
 }
 
 Elements Files::details() const {
@@ -512,8 +543,17 @@ Works::Works(App& app, const json& item, const std::string& direction)
 
 std::string Works::title() const {
     return (direction_ == "citing" ? "Works that cite " : "Works cited by ") +
-           item_["citekey"].get<std::string>() + ", " + (most_cited_ ? "most cited" : "newest") + " first" +
+           item_["citekey"].get<std::string>() + ", " + order_text() +
+           (partial_ ? ", of the newest 1,000" : "") +
            (left_out_ ? ", " + std::to_string(left_out_) + " here already" : "") + (loading_ ? " …" : "");
+}
+
+std::vector<Order> Works::orders() const {
+    return {{"date", "date", "newest first", "oldest first", true},
+            {"cited", "citations", "most cited first", "least cited first", true},
+            {"title", "title", "A to Z", "Z to A"},
+            {"author", "author", "A to Z", "Z to A"},
+            {"journal", "journal", "A to Z", "Z to A"}};
 }
 
 std::vector<Action> Works::actions() const {
@@ -521,14 +561,12 @@ std::vector<Action> Works::actions() const {
 }
 
 void Works::load() {
-    json wanted{{"id", item_["id"]},
-                {"direction", direction_},
-                {"query", query_},
-                {"sort", most_cited_ ? "-cited" : "-date"}};
+    json wanted{{"id", item_["id"]}, {"direction", direction_}, {"query", query_}, {"sort", sort_key()}};
     if (!place_.collection.empty()) wanted["collection"] = place_.collection;
     pages_ = std::make_shared<Citations>(wanted);
     loading_ = false;
     left_out_ = 0;
+    partial_ = false;
     show({}, 0);
     more();
 }
@@ -552,6 +590,7 @@ void Works::more() {
                 if (pages != self->pages_) return;  // another search has begun
                 self->loading_ = false;
                 self->left_out_ = pages->left_out;
+                self->partial_ = pages->partial;
                 if (!problem.empty()) return self->app_.say(problem, true);
                 std::vector<Row> all = self->rows_;
                 all.insert(all.end(), rows.begin(), rows.end());
@@ -599,11 +638,6 @@ void Works::add() {
 }
 
 bool Works::act(Action action) {
-    if (action == Action::sort) {
-        most_cited_ = !most_cited_;
-        load();
-        return true;
-    }
     const bool about_works =
         action == Action::add || action == Action::into || action == Action::open || action == Action::copy;
     if (!about_works || (!current() && !loading_)) return false;
@@ -612,15 +646,15 @@ bool Works::act(Action action) {
         return true;
     }
     const json work = current()->data;
-    const std::string id = work["id"], url = plain(work["record"]["fields"].value("url", json()));
+    const std::string id = work["id"], page = web_address(work["record"]);
     switch (action) {
         case Action::add:
             add();
             return true;
         case Action::into:
         case Action::open:
-            app_.show(id.empty() ? url : "https://doi.org/" + id);
-            app_.say("Opened its web page");
+            if (!page.empty()) app_.show(page);
+            app_.say(page.empty() ? "It has no web page" : "Opened " + page);
             return true;
         case Action::copy: {
             std::string ids;
@@ -730,6 +764,26 @@ bool Suggestions::act(Action action) {
     } else {
         return false;
     }
+    return true;
+}
+
+// ---------- Sorting ----------
+
+void Orders::load() {
+    std::vector<Row> rows;
+    for (auto& order : target_->orders()) {
+        const bool now = target_->is_order(order.id);
+        rows.push_back({order.id, order.label, now ? "now: " + target_->order_text() : order.usual});
+    }
+    show_matching(rows);
+}
+
+bool Orders::act(Action action) {
+    if (action != Action::into || !current()) return false;
+    const auto target = target_;
+    const std::string order = current()->id;
+    app_.close();
+    target->sort_by(order);
     return true;
 }
 
