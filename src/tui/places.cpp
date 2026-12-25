@@ -492,7 +492,7 @@ void Files::load() {
                           rows.push_back({file["id"], plain(file["name"]),
                                           (current.size() > 1 ? "CONFLICT  " : "") + plain(file["role"]) +
                                               "  " + size_text(current.back()) + "  " +
-                                              plain(current.back()["time"]).substr(0, 10),
+                                              local_time(plain(current.back()["time"])).substr(0, 10),
                                           file});
                       }
                       const std::string key = self->sort_key(), column = key.substr(key.starts_with('-'));
@@ -527,8 +527,8 @@ Elements Files::details() const {
     Elements out{words(current()->text) | bold};
     const json& versions = current()->data["versions"];
     for (auto version = versions.rbegin(); version != versions.rend(); ++version)
-        out.push_back(words(plain((*version)["time"]) + "  " + plain((*version)["device"]) + "  " +
-                            size_text(*version)));
+        out.push_back(words(local_time(plain((*version)["time"])) + "  " + plain((*version)["device"]) +
+                            "  " + size_text(*version)));
     return out;
 }
 

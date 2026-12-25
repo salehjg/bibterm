@@ -77,7 +77,7 @@ class Engine {
 
     // Reading documents and trying lookups again can wait. This does it, unless another process already is.
     bool work(int limit = 1'000'000);
-    bool work_waiting() { return index_.next_task().has_value(); }
+    bool work_waiting() { return index_.next_task().has_value() || has_unfinished(); }
     json work_status();  // how many tasks of each kind are left
 
     json import_bibtex(const std::string& input, const json& defaults);
@@ -105,7 +105,10 @@ class Engine {
     json restore(const fs::path& snapshot);
     // Lists old versions of files and contents that nothing refers to, and removes them if `really`.
     json prune(bool really);
-
+    // Moves the data to a new folder (move.cpp). The old one stays, with a sign that leads to the new one,
+    // and nothing can be written there any more. `progress` stops it by returning false.
+    using Progress = std::function<bool(size_t done, size_t all)>;
+    json move(const fs::path& target, const Progress& progress);
     // Everything that can be set: {"name", "title", "help", "kind", "default", "value"}. See settings.cpp.
     json settings();
 
@@ -128,6 +131,7 @@ class Engine {
     template <class F>
     auto write(F&& change) {
         Transaction transaction(db_.sql);
+        require_place();
         auto result = change();
         transaction.commit();
         catch_up();
@@ -160,6 +164,11 @@ class Engine {
     json placed(const json& item, const json& defaults);
     json apply(const std::string& ref, const json& record, bool replace);
     void catch_up();
+    bool has_unfinished() const;  // a move that was killed has left a folder
+    void remove_unfinished();
+    void adopt_changes(Engine& from);  // those that are newer than what is here
+    void finish_move(const fs::path& partial, const fs::path& target);
+    void require_place() const;  // throws if the data has moved
 
     fs::path data_;
     FileLock in_use_;                  // shared by all engines; a rebuild needs it alone

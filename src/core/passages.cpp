@@ -103,6 +103,13 @@ void Passages::clear() {
     open();
 }
 
+void Passages::replace_by(Passages& other) {
+    sql_.reset();
+    for (auto suffix : {"", "-wal", "-shm"}) fs::remove(path_.string() + suffix);
+    other.sql_->run("VACUUM INTO ?", path_.string());
+    open();
+}
+
 std::string Passages::model() {
     const std::string url = db_.setting("embedding_url"), name = db_.setting("embedding_model");
     return url.empty() || name.empty() ? url : name;

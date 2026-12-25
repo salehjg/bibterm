@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 
+#include "client/display.hpp"
 #include "client/editing.hpp"
 #include "core/bibtex.hpp"
 #include "core/versions.hpp"
@@ -1091,4 +1092,15 @@ TEST_CASE("an item can be edited as text") {
     CHECK(changed("date: \n", "date: 2020\n")["new"] == "2020");
     CHECK(changed("citekey: k", "citekey: other")["path"] == "/citekey");
     CHECK(code_of([&] { changes_in_text(item, "no colon"); }) == "invalid");
+}
+
+TEST_CASE("times are shown as they are here") {
+    const std::string old = std::getenv("TZ") ? std::getenv("TZ") : "";
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    CHECK(local_time("2026-12-24T23:30:00Z") == "2026-12-25 00:30");
+    CHECK(local_time("2026-07-01T160000Z") == "2026-07-01 18:00");  // the name of a snapshot, in summer
+    CHECK(local_time("soon") == "soon");
+    old.empty() ? unsetenv("TZ") : setenv("TZ", old.c_str(), 1);
+    tzset();
 }

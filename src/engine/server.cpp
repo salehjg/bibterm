@@ -148,6 +148,27 @@ Receiver live(Request& r) {
     };
 }
 
+// Says how far it is about three times a second, as messages without an ID like those above. The end of the
+// connection stops it.
+json move_data(Request& r) {
+    using Clock = std::chrono::steady_clock;
+    const fs::path path = full_path(r.str("path"));
+    auto next = Clock::now();
+    json out = r.engine.move(path, [&](size_t done, size_t all) {
+        if (r.params.value("stream", false) && Clock::now() >= next) {
+            r.channel.send(
+                {{"jsonrpc", "2.0"},
+                 {"method", "progress"},
+                 {"params", {{"text", std::to_string(done) + " of " + std::to_string(all) + " files"}}}});
+            next = Clock::now() + std::chrono::milliseconds(300);
+        }
+        return !r.channel.readable(0);
+    });
+    out["used"] = !r.engine.folder_is_given;
+    if (out["used"]) use_data(path);
+    return out;
+}
+
 using Handler = json (*)(Request&);
 const std::map<std::string, Handler> kMethods{
     {"hello",
@@ -247,8 +268,9 @@ const std::map<std::string, Handler> kMethods{
      }},
     {"data.create",
      [](Request& r) {
-         create_data(full_path(r.str("path")));
-         return json(true);
+         const fs::path path = full_path(r.str("path"));
+         create_data(path, r.params.value("resume", false));
+         return json{{"path", path.string()}};
      }},
     {"data.use",
      [](Request& r) {
@@ -256,6 +278,7 @@ const std::map<std::string, Handler> kMethods{
          r.engine.folder_is_given ? require_data(path) : use_data(path);
          return json{{"path", path.string()}, {"used", !r.engine.folder_is_given}};
      }},
+    {"data.move", move_data},
     {"backup.status", [](Request& r) { return r.engine.backup_status(); }},
     {"prune", [](Request& r) { return r.engine.prune(r.params.value("really", false)); }},
     {"check", [](Request& r) { return r.engine.check(r.params.value("repair", false)); }},

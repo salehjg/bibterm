@@ -33,8 +33,9 @@ void connect(const ConnectOptions& o) {
             if (as_json)
                 std::cout << text(c) << std::endl;
             else
-                std::cout << plain(c["time"]) << "  " << plain(c["device"]) << "  " << plain(c["kind"]) << " "
-                          << name << (c.contains("name") ? "" : " removed") << std::endl;
+                std::cout << local_time(plain(c["time"])) << "  " << plain(c["device"]) << "  "
+                          << plain(c["kind"]) << " " << name << (c.contains("name") ? "" : " removed")
+                          << std::endl;
         }
         seen = engine().call("changes.wait", {{"after", seen["last"]}, {"timeout", 3600}});
     }

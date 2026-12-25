@@ -158,8 +158,9 @@ static Element columns(const Headline& head, int width, bool in_color, bool mark
 }
 
 Element List::draw(bool active, int width) {
+    const bool drawn = box_.y_max > 0;  // before that, the height is not known
     if (cursor_ < top_) top_ = cursor_;
-    if (cursor_ >= top_ + height()) top_ = cursor_ - height() + 1;
+    if (drawn && cursor_ >= top_ + height()) top_ = cursor_ - height() + 1;
     top_ = std::min(top_, rows_.size() - std::min(rows_.size(), height()));  // no empty lines at the end
     const size_t end = std::min(rows_.size(), top_ + height() + kMore);
     int notes = 0;  // the widest one, so that the columns are straight

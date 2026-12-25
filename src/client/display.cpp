@@ -1,6 +1,7 @@
 #include "client/display.hpp"
 
 #include <algorithm>
+#include <ctime>
 
 namespace bt {
 
@@ -53,6 +54,21 @@ std::string web_address(const json& record) {
 
 std::string size_text(const json& version) {
     return std::to_string((version["size"].get<uint64_t>() + 1023) / 1024) + " KB";
+}
+
+std::string local_time(const std::string& utc) {
+    std::tm parts{};
+    std::string digits = utc;
+    std::erase(digits, ':');  // the names of snapshots have none
+    if (std::sscanf(digits.c_str(), "%4d-%2d-%2dT%2d%2d%2d", &parts.tm_year, &parts.tm_mon, &parts.tm_mday,
+                    &parts.tm_hour, &parts.tm_min, &parts.tm_sec) != 6)
+        return utc;
+    parts.tm_year -= 1900;
+    parts.tm_mon -= 1;
+    const std::time_t moment = timegm(&parts);
+    char out[32];
+    std::strftime(out, sizeof out, "%Y-%m-%d %H:%M", localtime_r(&moment, &parts));
+    return out;
 }
 
 std::string work_details(const json& work) {

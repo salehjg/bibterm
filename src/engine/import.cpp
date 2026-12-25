@@ -359,6 +359,10 @@ bool Engine::work(int limit) {
     } catch (const Error&) {
         return false;  // another process is at it
     }
+    try {
+        remove_unfinished();
+    } catch (const std::exception&) {  // it is still going on
+    }
     for (int done = 0; done < limit; ++done) {
         catch_up();
         const auto task = index_.next_task();

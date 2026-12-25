@@ -30,9 +30,11 @@ class Page : public List {
     void load() override;
     bool act(Action action) override;
     std::string why_not(Action action) const override;
+    ftxui::Elements details() const override;
 
   private:
     std::string title_;
+    bool first_ = true;
     std::function<Lines(Client&)> lines_;
     std::map<std::string, Done> runs_;
 };

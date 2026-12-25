@@ -321,7 +321,7 @@ void add_item_commands(CLI::App& app) {
         if (!readable(changes)) return;
         json before = json::object();
         for (auto& change : changes) {
-            std::cout << plain(change["time"]) << "  " << plain(change["device"]) << "\n";
+            std::cout << local_time(plain(change["time"])) << "  " << plain(change["device"]) << "\n";
             const json after = change["record"].is_null() ? json::object() : change["record"];
             for (auto& step : json::diff(before, after))
                 if (step["path"] != "/rev" && step["path"] != "/modified" && step["path"] != "")

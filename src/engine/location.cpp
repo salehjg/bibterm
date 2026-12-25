@@ -27,17 +27,34 @@ bool has_data(const fs::path& folder) {
     return fs::exists(folder / "bibterm.db") || Journal::exists(folder / "journal");
 }
 
-fs::path data_folder(const std::string& option) {
+static fs::path chosen_folder(const std::string& option) {
     if (!option.empty()) return fs::absolute(option);
     if (!variable().empty()) return fs::absolute(variable());
     if (fs::exists(config_file())) return json::parse(read_file(config_file())).at("data").get<std::string>();
     return user_folder("XDG_DATA_HOME", ".local/share");
 }
 
+fs::path data_folder(const std::string& option) {
+    fs::path folder = chosen_folder(option);
+    for (int i = 0; i < 100 && fs::exists(folder / kMoved); ++i) {
+        const fs::path to = json::parse(read_file(folder / kMoved)).at("to").get<std::string>();
+        if (!has_data(to))
+            throw Error("not_found",
+                        "the data in " + folder.string() + " was moved to " + to.string() +
+                            ", but it is not there now. If you want to use the old folder again, remove " +
+                            (folder / kMoved).string());
+        folder = to;
+    }
+    return folder;
+}
+
 bool is_given(const std::string& option) { return !option.empty() || !variable().empty(); }
 
 void require_data(const fs::path& folder) {
     if (!has_data(folder)) throw Error("not_found", "there is no bibterm data in " + folder.string());
+    if (fs::exists(folder / kMoved))
+        throw Error("invalid", "the data was moved from there. To use this old folder again, first remove " +
+                                   (folder / kMoved).string());
     const Engine works(folder);
 }
 
@@ -47,7 +64,8 @@ void use_data(const fs::path& folder) {
     write_file(config_file(), json{{"data", folder.string()}}.dump(2) + "\n");
 }
 
-void create_data(const fs::path& folder) {
+void create_data(const fs::path& folder, bool resume) {
+    if (resume && has_data(folder)) return Engine(folder).require_new();
     std::error_code error;
     if (fs::exists(folder) && !(fs::is_directory(folder, error) && fs::is_empty(folder, error)))
         throw Error("invalid", folder.string() + " already contains something; choose a new folder");

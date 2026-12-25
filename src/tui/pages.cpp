@@ -124,12 +124,26 @@ void Page::load() {
             std::vector<Row> rows;
             self->runs_.clear();
             for (auto& line : lines) {
-                rows.push_back({line.name, (line.run ? "→ " : "  ") + padded(line.name, 30) + line.help});
-                if (line.run) self->runs_[line.name] = line.run;
+                const std::string id = std::to_string(rows.size()) + " " + line.name;
+                rows.push_back({id,
+                                (line.run ? "→ " : "  ") + padded(line.name, 30) + line.help,
+                                "",
+                                {{"name", line.name}, {"help", line.help}}});
+                if (line.run) self->runs_[id] = line.run;
             }
             self->show_matching(rows);
+            // The first time, the cursor is where something can be done.
+            const auto way =
+                std::ranges::find_if(rows, [&](auto& row) { return self->runs_.contains(row.id); });
+            if (std::exchange(self->first_, false) && way != rows.end())
+                self->move_to(static_cast<size_t>(way - rows.begin()));
         };
     });
+}
+
+Elements Page::details() const {
+    if (!current()) return {};
+    return {words(plain(current()->data["name"])) | bold, paragraph(plain(current()->data["help"]))};
 }
 
 std::string Page::why_not(Action action) const {
@@ -144,23 +158,6 @@ bool Page::act(Action action) {
     const Done run = runs_.at(current()->id);
     run();
     return true;
-}
-
-std::shared_ptr<List> data_page(App& app) {
-    return std::make_shared<Page>(app, "Data and backups", [&app](Client& client) {
-        const json info = client.call("data.info"), backup = client.call("backup.status");
-        Page::Lines lines{
-            {.name = "Machine",
-             .help = plain(info["machine"]) + (app.is_local() ? ", this one" : ", through ssh or a socket")},
-            {.name = "Data folder", .help = plain(info["path"])},
-            {.name = "Items", .help = text(info["items"])},
-            {.name = "Size",
-             .help = amount(info["bytes"]) + ", with " + amount(info["free"]) + " free on that disk"},
-            {.name = "Last backup",
-             .help = info["items"] == 0 ? "nothing to back up yet" : last_backup(backup)}};
-        for (auto& choice : app.library_commands()) lines.push_back(choice);
-        return lines;
-    });
 }
 
 }  // namespace bt

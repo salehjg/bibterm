@@ -162,6 +162,17 @@ refused bibterm data use "$work"
 has "$out" "there is no bibterm data in"
 bibterm data new "$work/a second library" > /dev/null
 has "$(bibterm data)" "Items        0"
+echo "in the second library" > second.txt
+bibterm add second.txt title="Second" citekey=second > /dev/null
+out=$(bibterm data move "$work/a third place")
+has "$out" "Moved 1 items and 1 files, and checked them."
+has "$out" "Data folder  $work/a third place"
+bibterm get second -o second-again.txt > /dev/null
+cmp second.txt second-again.txt || fail "the file is different after the move"
+refused bibterm data move "$folder"
+has "$out" "already contains something"
+refused bibterm data use "$work/a second library"
+has "$out" "moved.json"
 has "$(bibterm data use "$folder")" "Items        $count"
 [ "$(bibterm --json data | sed -n 's/^ *"path": "\(.*\)",*$/\1/p')" = "$folder" ] || fail "not back in the first one"
 

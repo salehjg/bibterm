@@ -20,8 +20,22 @@ finds the works that cite an item, and has a full-screen frontend beside the com
 | M7 | Migration from Zotero and Papis | Done |
 | M8 | Full-screen frontend in the terminal; works that cite an item | Done |
 
-## After M8
+## Command palette, settings, data folder and backups
 
+| Check | Result |
+|---|---|
+| Every action and collection by its name; all keys as before | Found; a test holds the keys as they are |
+| What a list says it cannot do | It does not do it, in eleven lists |
+| Settings, data folder, backup, restore, check, repair and cleaning up in the full-screen frontend | Each works from the palette and from "Settings" and "Data and backups" on the left, and also with a command |
+| Moving while four programs write | 618 confirmed entries, none lost; they go on in the new place |
+| Moving, killed 140 times at any moment, also in the last step | Each time one complete library that works, and nothing left behind |
+| Restoring into a new folder, killed at five moments | The library in use stays the same, and the next attempt succeeds |
+| Release, sanitizer and thread sanitizer builds, clean Debian 12 and 13 | All tests pass, nothing reported |
+
+This found two older mistakes: an answer of the terminal itself could clear a message or cancel a question, and a list was
+drawn scrolled down before its height was known.
+
+## After M8
 **Adding a PDF from arXiv could take more than 2 minutes** (reported by the user). doi.org sends arXiv's IDs to a service
 that then took 31 to 54 seconds, while bibterm gave up after 25 and tried three times. In the full-screen frontend,
 nothing else worked in the meantime.
@@ -340,5 +354,5 @@ Nothing.
 
 ## Next step
 
-Everything in the plan is built. Ideas that came up, none of them started: showing which papers in the library cite each
+Everything in the plan is built, and the command palette as well. Ideas that came up, none of them started: showing which papers in the library cite each
 other, macOS and Windows, and citation styles such as APA.

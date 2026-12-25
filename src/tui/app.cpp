@@ -18,6 +18,10 @@ App::App(Outside outside, json connection, std::string command)
       collections_(std::make_shared<Collections>(*this)),
       items_(std::make_shared<Items>(*this)) {
     for (const std::string name : remembered("palette", json::array())) recent_.push_back(name);
+    if (const json message = remembered("message"); message.is_string()) {  // from before a restart
+        say(message);
+        remember("message", nullptr);
+    }
     changed();
 }
 
@@ -81,14 +85,25 @@ void App::work_slowly(const std::string& what, Job job) {
     outside_.work_slowly(std::move(job));
 }
 
+void App::tell_progress(const std::string& text) {
+    outside_.post([this, text] { progress_ = text; });
+}
+
 void App::changed() {
     collections_->load();
     items_->load();
-    work("waiting", [this](Client&) -> Done {
+    work("reminder", [this](Client& client) -> Done {
         const Workspace workspace;
-        size_t count = 0;
-        for (auto& copy : workspace.copies()) count += workspace.changed(copy);
-        return [this, count] { show_waiting(count); };
+        size_t files = 0;
+        for (auto& copy : workspace.copies()) files += workspace.changed(copy);
+        std::string text = files ? std::to_string(files) + " edited files wait for w" : "";
+        const json status = client.call("backup.status");
+        const bool never = !status.contains("time");
+        // A library that has just been started need not be backed up yet.
+        if (never ? client.call("item.search", {{"limit", 0}})["total"] >= 10
+                  : status["days"] > 7 && status["changes"] > 0)
+            text += (text.empty() ? "" : "  ") + ("last backup: " + last_backup(status));
+        return [this, text] { reminder_ = text; };
     });
 }
 
@@ -118,20 +133,22 @@ bool App::event(const Event& event) {
     }
     if (box_) {
         if (const auto then = box_->event(event)) {
-            if (!box_->at_the_bottom()) say("");  // a search may just have failed
+            if (!box_->at_the_bottom() && !yes_) say("");  // a search may just have failed
             box_.reset();
             (*then)();
         }
         return true;
     }
     if (event == Event::Custom || event.is_mouse() || event.is_cursor_position()) return false;
+    // Terminals also send answers of their own, which are not keys.
+    const Action action = action_for(event);
+    if (action == Action::none && !event.is_character()) return false;
     say("");
     if (yes_) {
         const Done yes = std::exchange(yes_, nullptr);
         if (event == Event::y) yes();
         return true;
     }
-    const Action action = action_for(event);
     if (action == Action::none) return false;
     if (const std::string reason = why_not(action); !reason.empty())
         say(binding(action).name + ": " + reason);
@@ -289,14 +306,17 @@ Element App::draw(int width, int height) {
     if (box_ && box_->at_the_bottom())
         line = box_->draw(width, height);
     else
-        line = words(message_) | (problem_ ? color(Color::Red) : nothing);
+        line =
+            (message_.empty() ? words("") : paragraph(message_)) | (problem_ ? color(Color::Red) : nothing);
     const std::string more =
         running_.size() > 1 ? " and " + std::to_string(running_.size() - 1) + " more" : "";
     Element all =
         vbox({hbox({words(" bibterm ") | inverted | bold, words(" " + where(connection_)), filler(),
-                    words(waiting_ ? std::to_string(waiting_) + " edited files wait for w " : "") |
-                        color(Color::Yellow),
-                    words(running_.empty() ? "" : running_.front() + " …" + more + " ") | color(Color::Cyan),
+                    words(reminder_ + " ") | color(Color::Yellow),
+                    words(running_.empty() ? ""
+                                           : running_.front() + " …" +
+                                                 (progress_.empty() ? "" : " " + progress_) + more + " ") |
+                        color(Color::Cyan),
                     words(outside_.busy() ? "… " : "  ")}),
               hbox(std::move(sides)) | flex, line, hints(width)});
     return box_ && !box_->at_the_bottom() ? dbox({all, box_->draw(width, height)}) : all;

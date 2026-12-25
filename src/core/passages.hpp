@@ -22,7 +22,8 @@ std::vector<TextSource> text_sources(const json& item);
 class Passages {
   public:
     Passages(const fs::path& path, Database& db);
-    void clear();  // after damage
+    void replace_by(Passages& other);  // everything, also the vectors
+    void clear();                      // after damage
 
     // True if there is an AI server that could use this text, and it is not prepared yet.
     bool missing(const std::string& key);

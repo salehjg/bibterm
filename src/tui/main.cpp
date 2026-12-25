@@ -133,6 +133,7 @@ int main(int argc, char** argv) {
         Outside outside;
         outside.work = [&](const std::string& tag, Job job) { queue.add(tag, std::move(job)); };
         outside.work_slowly = [&](Job job) { slow_queue.add("", std::move(job)); };
+        outside.post = [&](Done done) { mailbox.put(std::move(done)); };
         outside.on_terminal = on_terminal;
         outside.copy = copy_to_clipboard;
         outside.show = [](const std::string& what) { start("xdg-open", what); };

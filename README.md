@@ -20,7 +20,8 @@ cmake --install build --prefix ~/.local
 ```
 
 Your data goes to `~/.local/share/bibterm`. `bibterm data` shows where it is, how large it is and when it was backed up.
-`bibterm data new DIR` starts a library somewhere else, and `bibterm data use DIR` goes back to another one.
+`bibterm data move DIR` moves it: everything is copied and checked first, and the old folder stays until you remove it.
+`bibterm data new DIR` starts another library, and `bibterm data use DIR` goes back to one.
 
 `bibterm config ls` explains everything that can be set, and `bibterm config set NAME=VALUE` changes it. In `bibterm-tui`,
 "Settings" and "Data and backups" are at the bottom on the left.
@@ -118,13 +119,16 @@ kept: `bibterm versions ITEM` shows them and `bibterm resolve ITEM` settles it.
 
 ```
 bibterm backup /mnt/usb/bibterm --keep 10        # onto this machine, also from a server
-bibterm restore /mnt/usb/bibterm                 # into a new, empty data folder, on any machine
+bibterm backup                                   # to the same folder again
+bibterm restore /mnt/usb/bibterm --into DIR      # into a new folder; the library in use is not touched
+bibterm data use DIR                             # if you want to go on with the restored one
 bibterm check --repair-from /mnt/usb/bibterm     # gets damaged files back
 bibterm prune                                    # lists old versions of files, and asks before removing them
 bibterm export DIR                               # a readable tree with a .bib file
 ```
 
-A backup has everything, including settings, types and history. Later ones only copy what is new.
+A backup has everything, including settings, types and history. Later ones only copy what is new. In `bibterm-tui`, all of
+this is under "Data and backups", and the top line reminds you if the last backup is more than a week old.
 
 ## Coming from Zotero or Papis
 

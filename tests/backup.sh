@@ -92,6 +92,24 @@ refused ben bibterm restore usb/backup
 has "$out" "in use"
 cmp anna.txt ben.txt
 
+step "restore beside the library in use"
+before=$(anna bibterm --json ls)
+out=$(anna bibterm restore usb/backup --into "$work/beside")
+has "$out" "and checked it: all good"
+has "$out" "bibterm data use '$work/beside'"
+[ "$(anna bibterm --json ls)" = "$before" ] || fail "the library in use has changed"
+[ "$(anna bibterm --data "$work/beside" --json ls)" = "$before" ] || fail "something is different"
+refused anna bibterm restore usb/backup --into "$work/beside"  # it is not new any more
+mkdir usb/nothing
+refused anna bibterm restore usb/nothing --into "$work/never"
+[ ! -e "$work/never" ] || fail "a folder was created for nothing"
+
+step "the folder for backups is remembered"
+has "$(anna bibterm backup)" "4 items"
+has "$(anna bibterm backup --list)" "4 items"
+refused ben bibterm --data "$work/beside" backup --list
+has "$out" "say where the backup should go"
+
 step "an older snapshot"
 first=$(bibterm backup --list usb/backup | head -1 | cut -d' ' -f1)
 HOME=$work/srv/older bibterm restore usb/backup --snapshot "$first" > /dev/null
@@ -149,6 +167,27 @@ done
 anna bibterm backup usb/interrupted > /dev/null
 [ -z "$(find usb/interrupted -name '*.part-*' -o -name '.?*')" ] || fail "leftovers"
 [ "$(contents "$old")" = "$(contents usb/interrupted)" ] || fail "other contents"
+
+step "an interrupted restore can be repeated, and harms nothing"
+before=$(anna bibterm --json ls) interrupted=0
+for delay in 0.02 0.05 0.08 0.12 0.18; do
+    HOME=$work/home/anna bibterm restore usb/interrupted --into "$work/again" > /dev/null 2>&1 &
+    sleep $delay
+    kill -9 $! 2> /dev/null || true
+    code=0
+    wait $! 2> /dev/null || code=$?
+    [ $code != 137 ] || interrupted=$((interrupted + 1))
+    [ "$(anna bibterm --json ls)" = "$before" ] || fail "the library in use has changed"
+    [ $code = 137 ] || rm -rf "$work/again"
+done
+[ $interrupted -gt 0 ] || fail "nothing was interrupted"
+for i in $(seq 30); do  # the engine of the last one may still be busy with it
+    out=$(anna bibterm restore usb/interrupted --into "$work/again" 2>&1) && break
+    [ "$(anna bibterm --data "$work/again" --json ls 2> /dev/null)" != "$before" ] || { out="all good"; break; }
+    sleep 0.2
+done
+has "$out" "all good"
+[ "$(anna bibterm --data "$work/again" --json ls)" = "$before" ] || fail "something is different"
 
 step "back up while others write"
 for writer in 1 2 3 4; do

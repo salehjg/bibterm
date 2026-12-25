@@ -121,7 +121,7 @@ void status() {
         const json backup = engine().call("backup.status");
         const int64_t changes = backup["changes"], days = backup.value("days", int64_t{0});
         if (backup.contains("time") && (changes == 0 || days < 7))
-            std::cout << "Last backup: " << plain(backup["time"]).substr(0, 10) << "\n";
+            std::cout << "Last backup: " << local_time(plain(backup["time"])) << "\n";
         else if (backup.contains("time"))
             std::cout << bold("The last backup is " + std::to_string(days) + " days old")
                       << ", and there were " << changes << " changes since\n";
@@ -155,7 +155,7 @@ void list_versions() {
         std::cout << bold(plain(file["name"])) << "\n";
         for (auto& v : file["versions"]) {
             const bool newest = std::find(current.begin(), current.end(), v) != current.end();
-            std::cout << "  " << plain(v["id"]).substr(0, 8) << "  " << plain(v["time"]) << "  "
+            std::cout << "  " << plain(v["id"]).substr(0, 8) << "  " << local_time(plain(v["time"])) << "  "
                       << plain(v["device"]) << "  " << size_text(v)
                       << (!newest              ? ""
                           : current.size() > 1 ? "  CONFLICT"

@@ -7,6 +7,7 @@
 #include "core/bibtex.hpp"
 #include "core/csl.hpp"
 #include "engine/defaults.hpp"
+#include "engine/location.hpp"
 
 namespace bt {
 
@@ -377,7 +378,14 @@ json Engine::history(const std::string& kind, const std::string& ref) {
 
 std::string Engine::identity() { return get("setting", kIdentity)["data"]; }
 
+void Engine::require_place() const {
+    // "unreachable" makes clients connect again, and then they get an engine for the new folder.
+    if (fs::exists(data_ / kMoved))
+        throw Error("unreachable", "the data folder has just been moved; try again");
+}
+
 json Engine::changes(int64_t after) {
+    require_place();  // nothing will ever change here
     json out = json::array();
     for (auto& c : db_.changes(after, 1000)) {
         const json record = json::parse(c.record);

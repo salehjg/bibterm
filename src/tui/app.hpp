@@ -18,6 +18,7 @@ struct Outside {
     std::function<void(const std::string& tag, Job)> work;
     // For jobs that take long. They have a connection of their own, and App::finished is called after each.
     std::function<void(Job)> work_slowly;
+    std::function<void(Done)> post;                // from a job that goes on
     std::function<void(Done)> on_terminal;         // for programs that need the terminal, such as an editor
     std::function<void(const std::string&)> copy;  // to the clipboard
     std::function<void(const std::string&)> show;  // a file or web page, in its usual program
@@ -49,7 +50,11 @@ class App {
     // For what asks services on the internet. Everything else goes on; the top line shows `what` until it is
     // done.
     void work_slowly(const std::string& what, Job job);
-    void finished() { running_.pop_front(); }
+    void finished() {
+        running_.pop_front();
+        progress_.clear();
+    }
+    void tell_progress(const std::string& text);  // from a slow job
     void on_terminal(Done action);
     void copy(const std::string& text) { outside_.copy(text); }
     void show(const std::string& what) { outside_.show(what); }
@@ -62,6 +67,11 @@ class App {
     void open_palette();
     bool is_local() const { return !connection_.contains("ssh") && !connection_.contains("socket"); }
     std::vector<Choice> library_commands();  // what concerns the library as a whole
+    const json& connection() const { return connection_; }
+    void back_up(const std::string& folder);  // if empty: where it went the last time
+    void check(bool repair, bool from_backup);
+    void clean_up();
+    void move_to(const std::string& folder);
     void switch_to(const std::string& folder);
     std::vector<Choice> everything(const std::string& typed);  // what the palette shows
     void go_to(const Place& place);                            // the list of items shows it
@@ -74,8 +84,6 @@ class App {
         const List& present);  // back to the items; returns how much was marked in the other lists
     void changed();            // something in the data is different now
     List& list();              // where the keys go
-    void show_waiting(size_t files) { waiting_ = files; }
-
   private:
     bool act(Action action);
     std::string why_not(Action action);
@@ -95,9 +103,9 @@ class App {
     std::vector<std::shared_ptr<List>> opened_;        // on top of the items
     bool on_the_left_ = true, from_the_left_ = false;  // where the keys go, and went before a list was opened
     Place place_;
-    size_t waiting_ = 0;               // edited files that are not uploaded
+    std::string reminder_;             // of files that are not uploaded, and of backups
     std::deque<std::string> running_;  // slow jobs, in their order
-
+    std::string progress_;             // of the first one
     std::string message_;
     bool problem_ = false;
     std::unique_ptr<Box> box_;         // while something is typed

@@ -336,7 +336,7 @@ can do, a GUI can do too.
 | BibTeX in and out, CSL-JSON out | `bibtex.import`, `bibtex.export`, `csl.export` |
 | AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.summary`, `ai.tags`, `ai.status` |
 | What still waits to be read or looked up | `work.status` |
-| Settings in words; the data folder: where it is, a new one, another one | `setting.list`, `data.info`, `data.create`, `data.use` |
+| Settings in words; the data folder: where it is, a new one, another one | `setting.list`, `data.info`, `data.create`, `data.use`, `data.move` |
 | Maintenance | `snapshot.get`, `snapshot.restore`, `blob.missing`, `backup.check`, `backup.done`, `backup.status`, `check`, `reindex`, `prune` |
 
 - **Live updates** use the change sequence from section 4. A client asks for changes after the last
@@ -648,6 +648,21 @@ Zotero's database is copied first, so Zotero may be running.
 
 `--dry-run` only shows what would happen.
 
+### Moving the data folder, and restoring beside it
+
+**A restore never replaces anything.** It goes into a new folder, is checked there, and only then may the user go on with
+it. The library in use is not touched.
+
+**Moving** copies everything into a hidden folder beside the new place, while everybody goes on working. The copy is
+checked by reading all of it again. Then others wait for a moment: the last changes are added, the copy gets its name, and
+a file in the old folder says where the data is now.
+
+- **Nobody can go on in the old folder by mistake.** An engine that still has it open refuses to write there, and clients
+  that connect again get to the new one. The old folder leads there, until the user removes it.
+- **Whenever it is interrupted, exactly one of the two folders is in use.** What an interrupted move leaves is removed in
+  the background.
+- **Texts that were read or recognized, and vectors, move along**, so that nothing has to be computed again.
+
 ## 11. Code structure and build
 
 ### Dependencies
@@ -732,14 +747,14 @@ bibterm count tag|type|year|field...    QUERY
 bibterm sync | status                   --clean
 bibterm versions | resolve ITEM FILE    --pick ID | --keep-both | --merge PATH
 bibterm lib | coll | type | saved | config   ls, add, edit, rm
-bibterm data                            use DIR | new DIR
+bibterm data                            use DIR | new DIR | move DIR
 bibterm bib QUERY -o refs.bib           --csl
 bibterm ai search | ask QUESTION        --in QUERY
 bibterm ai summary | tags ITEM          --save
 bibterm ai status
 bibterm undo | history ITEM
 bibterm backup DIR                      --keep N --verify --list
-bibterm restore DIR                     --snapshot NAME
+bibterm restore DIR                     --snapshot NAME --into NEWDIR
 bibterm check                           --repair | --repair-from BACKUP
 bibterm prune | reindex                 --yes
 bibterm export DIR QUERY

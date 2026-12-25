@@ -185,8 +185,26 @@ TEST_CASE("a frontend can do everything through the protocol") {
     CHECK(settings[0]["name"] == "lookup");
     CHECK(settings[0]["value"] == "off");
     CHECK(gui.call("data.info")["path"] == (folder.path / "data").string());
-    gui.call("data.create", {{"path", (folder.path / "second").string()}});
+    CHECK(gui.call("data.create", {{"path", (folder.path / "second").string()}})["path"] ==
+          (folder.path / "second").string());
     CHECK(gui.call("data.use", {{"path", (folder.path / "second").string()}})["used"] == false);
+
+    // Moving that other one. This tells how far it is.
+    {
+        Frontend mover(json{{"data", (folder.path / "second").string()}});
+        const std::string text = mover.put(mine, "a file");
+        mover.call(
+            "record.create",
+            {{"kind", "item"}, {"record", json::object()}, {"files", {{{"hash", text}, {"name", "a.txt"}}}}});
+        std::string progress;
+        const json moved =
+            mover.call("data.move", {{"path", (folder.path / "third").string()}, {"stream", true}},
+                       [&](const std::string& piece) { progress += piece; });
+        CHECK(moved["used"] == false);
+        CHECK(moved["files"] == 1);
+        CHECK(progress == "1 of 1 files");
+        CHECK(code_of([&] { mover.call("changes.wait", {{"timeout", 0}}); }) == "unreachable");
+    }
 
     // Looking after the data.
     CHECK(gui.call("check", {{"repair", false}})["problems"].empty());

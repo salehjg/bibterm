@@ -24,7 +24,7 @@ struct Terminal {
     std::deque<std::pair<std::string, Job>> jobs;
     std::deque<Job> slow_jobs;
     bool hold = false;  // the slow ones wait
-    std::vector<std::string> shown, copied;
+    std::vector<std::string> shown, copied, progress;
     bool ended = false;
     json restarted;
     std::unique_ptr<App> app;
@@ -74,6 +74,10 @@ struct Terminal {
             jobs.emplace_back(tag, std::move(job));
         };
         outside.work_slowly = [this](Job job) { slow_jobs.push_back(std::move(job)); };
+        outside.post = [this](Done done) {
+            done();
+            progress.push_back(screen());
+        };
         outside.on_terminal = [](Done action) { action(); };
         outside.copy = [this](const std::string& text) { copied.push_back(text); };
         outside.show = [this](const std::string& what) { shown.push_back(what); };
@@ -326,7 +330,7 @@ TEST_CASE("the data folder, and another one") {
     CHECK(has(screen, (t.folder.path / "data").filename().string()));
     CHECK(has(screen, "Items                           1"));
     CHECK(has(screen, "Last backup                     none yet"));
-    CHECK(has(t.press("", {kEnter}), "this line only shows something"));
+    CHECK(has(t.press("g", {kEnter}), "this line only shows something"));
     t.press("/new data", {kEnter, kEnter, Event::CtrlU});
     for (int i = 0; i < 2; ++i) t.press("", {Event::Backspace});
     t.press((t.folder.path / "second").string(), {kEnter});
@@ -345,6 +349,112 @@ TEST_CASE("the data folder, and another one") {
     screen = t.press("");
     for (auto name : {"laptop", "server", "other"}) CHECK(has(screen, name));
     CHECK_FALSE(has(screen, "example.org"));
+}
+
+TEST_CASE("backup, restore and repair") {
+    Terminal t;
+    const json item = t.add("First", "A");
+    std::ofstream(t.folder.path / "paper.txt") << "content";
+    t.client->call(
+        "file.add",
+        {{"item", item["id"]},
+         {"file", {{"hash", t.client->upload(t.folder.path / "paper.txt")}, {"name", "paper.txt"}}}});
+    t.start();
+    auto palette = [&](const std::string& typed) {
+        t.press("", {Event::CtrlP});
+        return t.press(typed, {kEnter});
+    };
+    const std::string backup = (t.folder.path / "usb").string();
+    auto type_path = [&](const std::string& path) {
+        for (int i = 0; i < 300; ++i) t.press("", {Event::Backspace});
+        return t.press(path, {kEnter});
+    };
+    CHECK(has(palette("backups"), "there is no backup of this library yet"));
+    CHECK(has(palette("back up now"), "Back up into the folder"));  // the first time it asks
+    CHECK(has(type_path(backup), "Backed up 1 item and 1 file to " + backup));
+    CHECK(has(t.progress.back(), "Backing up … 1 of 1 files"));
+    CHECK(has(palette("back up now"), "Backed up 1 item and 1 file to " + backup));  // and then never again
+    CHECK(has(palette("location"), "Last backup                     today"));
+    // A damaged file comes back from there.
+    const std::string hash = sha256("content");
+    const fs::path stored = t.folder.path / "data" / "files" / hash.substr(0, 2) / hash;
+    CHECK(has(palette("check the data"), "all good"));
+    fs::permissions(stored, fs::perms::owner_all);
+    std::ofstream(stored) << "damaged";
+    CHECK(has(palette("check the data"), "1 problem, 1 left"));
+    CHECK(has(t.screen(), "file damaged: anonfirst: paper.txt"));
+    CHECK(has(t.press("/from the backup", {kEnter, kEnter}), "1 problem, 0 left"));
+    CHECK(read_file(stored) == "content");
+    t.press("qqqqq");
+    CHECK_FALSE(t.ended);
+
+    // Restored beside the present library, which goes on being used until the user says so.
+    t.add("After the backup", "A");
+    palette("backups");
+    const std::string fresh = (t.folder.path / "restored").string();
+    CHECK(has(t.press("/restore 2", {kEnter, kEnter}), "Restore into a new folder"));
+    CHECK(has(t.screen(), "data-restored"));  // a name is suggested
+    std::string screen = type_path(fresh);
+    CHECK(has(screen, "Restored, and not used yet"));
+    CHECK(has(screen, "1 items of the backup"));
+    CHECK(has(screen, "all good"));
+    CHECK(t.client->call("item.search", {{"query", ""}})["total"] == 2);
+    CHECK(t.restarted.is_null());
+    CHECK(has(t.press("l"), "Opening") == false);
+    CHECK(t.restarted["data"] == fresh);
+    CHECK(Client(t.restarted).call("item.search", {{"query", ""}})["total"] == 1);
+}
+
+TEST_CASE("cleaning up asks first, and moving leaves the old folder") {
+    Terminal t;
+    const json item = t.add("First", "A");
+    const std::string id = item["id"];
+    t.start();
+    auto palette = [&](const std::string& typed) {
+        t.press("", {Event::CtrlP});
+        return t.press(typed, {kEnter});
+    };
+    CHECK(has(palette("clean up"), "There is nothing to clean up"));
+    palette("go to a");
+    t.press("nn");  // a note with two versions
+    std::string screen = palette("prune");
+    CHECK(has(screen, "1 old version of files"));
+    CHECK(has(screen, "notes.md, version of 20"));
+    CHECK(has(t.press("l"), "Remove 1 old version of files, and 0 files that nothing uses for good? y/n"));
+    t.press("n");
+    auto versions = [&] {
+        return t.client->call("record.get", {{"kind", "item"}, {"id", id}})["files"][0]["versions"].size();
+    };
+    CHECK(versions() == 2);
+    CHECK(has(t.press("ly"), "are free again"));
+    CHECK(versions() == 1);
+
+    const std::string to = (t.folder.path / "moved").string();
+    CHECK(has(palette("move the data"), "Move to the new folder"));
+    t.press("", {Event::Backspace, Event::Backspace});
+    CHECK(has(t.press(to, {kEnter}), "The present folder stays. y/n"));
+    CHECK_FALSE(fs::exists(to));
+    t.press("y");
+    CHECK(t.restarted["data"] == to);
+    CHECK(fs::exists(t.folder.path / "data" / "bibterm.db"));
+    CHECK(fs::exists(t.folder.path / "data" / "moved.json"));
+    // After the restart it says what has happened, once.
+    t.connection = t.restarted;
+    t.client.reset();
+    t.start();
+    CHECK(has(t.screen(), "Moved to " + to));
+    CHECK(has(t.screen(), "All items"));
+    t.start();
+    CHECK_FALSE(has(t.screen(), "Moved to"));
+    // A terminal may answer something on its own. That is no key.
+    t.press("", {kEscape});
+    t.app->ask("Really?", [&] { t.ended = true; });
+    t.app->event(Event::Special("\x1b[?1;2c"));
+    CHECK(has(t.screen(), "Really? y/n"));
+    t.app->ask("A question that is much longer than such a narrow window. Really?", [&] { t.ended = true; });
+    CHECK(has(t.screen(40, 20), "Really? y/n"));
+    t.press("y");
+    CHECK(t.ended);
 }
 
 TEST_CASE("paths are completed") {

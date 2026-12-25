@@ -17,6 +17,8 @@ std::string one_line(const json& record);  // "A title · 2020 · Smith, Doe · 
 // Its DOI, arXiv page or own address, for a browser. Empty if it has none.
 std::string web_address(const json& record);
 std::string size_text(const json& version);
+std::string local_time(
+    const std::string& utc);  // "2026-12-24T16:00:00Z" as "2026-12-24 17:00", where it is so
 // Where a found work appeared, how often it is cited, its ID, and whether it is in the library.
 std::string work_details(const json& work);
 

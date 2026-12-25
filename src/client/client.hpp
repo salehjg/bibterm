@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 
+#include <map>
 #include "rpc/channel.hpp"
 
 namespace bt {
@@ -12,6 +13,9 @@ class Client {
     // `connection` says where the engine is: {} for this machine, {"ssh": "HOST"} or {"socket": "PATH"}.
     // "data" can name a data folder on that machine; otherwise the engine there decides.
     explicit Client(const json& connection);
+    // Client({{"ssh", "x"}}) is ambiguous for some compilers. This makes it so for all: write json{{"ssh",
+    // "x"}}.
+    explicit Client(const std::map<std::string, std::string>&) = delete;
     ~Client();
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;

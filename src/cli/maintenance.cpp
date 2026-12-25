@@ -3,7 +3,6 @@
 #include <unistd.h>
 
 #include "cli/common.hpp"
-#include "client/backup.hpp"
 #include "client/library.hpp"
 #include "client/migrate.hpp"
 #include "core/versions.hpp"
@@ -18,16 +17,8 @@ void show_progress(size_t done, size_t all, const char* what) {
 void progress(size_t done, size_t all) { show_progress(done, all, " files"); }
 
 void check(bool repair, const std::string& backup) {
-    json result = engine().call("check", {{"repair", repair || !backup.empty()}});
-    if (!backup.empty()) {
-        const Backup source(backup);
-        for (auto& lost : result.value("lost", json::array()))
-            if (source.repair(engine(), lost["hash"]))
-                for (auto& p : result["problems"])
-                    if (p["problem"] == lost["problem"]) p["repaired"] = true;
-    }
-    size_t open = 0;
-    for (auto& p : result["problems"]) open += !p["repaired"].get<bool>();
+    const json result = check_data(engine(), repair, backup);
+    const size_t open = left_over(result);
     if (readable(result)) {
         for (auto& p : result["problems"])
             std::cout << (p["repaired"] ? "repaired: " : "problem: ") << plain(p["problem"]) << "\n";
@@ -47,6 +38,7 @@ void check(bool repair, const std::string& backup) {
 
 void create_backup(const std::string& folder, size_t keep, bool verify) {
     const json manifest = Backup(folder).create(engine(), keep, verify, progress);
+    remember_backup_folder(engine(), folder);
     if (readable(manifest)) {
         uint64_t bytes = manifest["size"];
         for (auto& file : manifest["files"]) bytes += file["size"].get<uint64_t>();
@@ -84,7 +76,7 @@ void prune(bool yes) {
     if (!as_json) {
         for (auto& v : found["versions"])
             std::cout << plain(v["citekey"]) << ": " << plain(v["name"]) << ", version of "
-                      << plain(v["time"]) << ", " << size_text(v) << "\n";
+                      << local_time(plain(v["time"])) << ", " << size_text(v) << "\n";
         std::cout << (nothing ? "Nothing to remove"
                               : std::to_string(found["versions"].size()) + " old versions, and " +
                                     std::to_string(found["contents"].get<size_t>()) +
@@ -175,17 +167,38 @@ static std::string engine_path(const std::string& path) {
     return here && !path.starts_with("~/") ? fs::absolute(path).string() : path;
 }
 
-static void use_data(const std::string& path) {
-    json connection = saved_connection();
-    const json before = connection;
-    if (!data_option.empty()) connection["data"] = data_option;
-    const json next = use_folder(engine(), connection, engine_path(path));
+// After the engine has changed to another folder.
+static void follow(const json& before, const json& next) {
     if (!data_option.empty())
-        std::cout << "This works with: bibterm --data " << plain(next["data"]) << "\n";
+        std::cout << "This works with: bibterm --data '" << plain(next["data"]) << "'\n";
     else if (next != before)
         save_connection(next);
     disconnect();
     if (data_option.empty()) show_data();
+}
+
+static json present_connection() {
+    json connection = saved_connection();
+    if (!data_option.empty()) connection["data"] = data_option;
+    return connection;
+}
+
+static void use_data(const std::string& path) {
+    follow(saved_connection(), use_folder(engine(), present_connection(), engine_path(path)));
+}
+
+static void move_data(const std::string& path) {
+    const std::string old = plain(engine().call("data.info")["path"]);
+    json result;
+    const json next =
+        move_folder(engine(), present_connection(), engine_path(path), result, [](const std::string& text) {
+            if (isatty(2)) std::cerr << "\r\033[K" << text << std::flush;
+        });
+    if (isatty(2)) std::cerr << "\r\033[K";
+    std::cout << "Moved " << result["items"] << " items and " << result["files"]
+              << " files, and checked them.\n"
+              << "The old folder is not used any more. You can remove it: " << old << "\n\n";
+    follow(saved_connection(), next);
 }
 
 void add_maintenance_commands(CLI::App& app) {
@@ -199,6 +212,10 @@ void add_maintenance_commands(CLI::App& app) {
         data->add_subcommand("use", "Use another data folder from now on; the present one stays as it is");
     use->add_option("folder", path, "On the machine of the engine")->required();
     use->callback([] { use_data(path); });
+    auto* move =
+        data->add_subcommand("move", "Copy everything to a new folder, check it, and use it from now on");
+    move->add_option("folder", path, "On the machine of the engine")->required();
+    move->callback([] { move_data(path); });
     auto* fresh =
         data->add_subcommand("new", "Start an empty library in a new folder, and use it from now on");
     fresh->add_option("folder", path, "On the machine of the engine")->required();
@@ -220,17 +237,36 @@ void add_maintenance_commands(CLI::App& app) {
 
     c = app.add_subcommand(
         "backup", "Copy everything into a folder on this machine; later backups only add what is new");
-    c->add_option("folder", folder)->required();
+    c->add_option("folder", folder, "Default: the same as last time");
     c->add_option("--keep", keep, "Keep only the newest N snapshots")->check(CLI::PositiveNumber);
     c->add_flag("--verify", verify,
                 "Also read the files that are already in the backup, and replace damaged ones");
     c->add_flag("--list", list, "Only list the snapshots in it");
-    c->callback([] { list ? list_backup(folder) : create_backup(folder, keep, verify); });
+    c->callback([] {
+        if (folder.empty()) folder = backup_folder(engine());
+        if (folder.empty()) throw Error("invalid", "say where the backup should go: bibterm backup FOLDER");
+        list ? list_backup(folder) : create_backup(folder, keep, verify);
+    });
 
     c = app.add_subcommand("restore", "Put a backup into a new, empty data folder");
     c->add_option("folder", folder)->required()->check(CLI::ExistingDirectory);
     c->add_option("--snapshot", snapshot, "Which one; the newest if left out");
-    c->callback([] { restore(folder, snapshot); });
+    static std::string into;
+    c->add_option("--into", into,
+                  "A new data folder on the machine of the engine; the library in use is not touched");
+    c->callback([] {
+        if (into.empty()) return restore(folder, snapshot);
+        const json result =
+            restore_into(engine(), present_connection(), folder, snapshot, engine_path(into), progress);
+        if (readable(result))
+            std::cout << "Restored " << result["items"] << " items from snapshot " << plain(result["name"])
+                      << " into " << plain(result["path"])
+                      << (result["problems"].empty() ? ", and checked it: all good" : "")
+                      << "\nTo use it from now on: bibterm data use '" << plain(result["path"]) << "'\n";
+        if (!result["problems"].empty())
+            throw Error("damaged", std::to_string(result["problems"].size()) +
+                                       " problems, the first: " + plain(result["problems"][0]["problem"]));
+    });
 
     c = app.add_subcommand("prune", "Remove old versions of files, and contents that nothing uses any more");
     c->add_flag("--yes", flag, "Do not ask");
