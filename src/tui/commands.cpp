@@ -51,6 +51,19 @@ std::vector<Choice> App::commands() {
         command("ai summary %"), no_item);
     add("Suggest tags", "With a language model; it asks whether to add them", "ai keywords",
         command("ai tags %"), no_item);
+    add(
+        "Merge into another item",
+        "This one's files, tags and what the other one lacks go there; it goes to the trash",
+        "join duplicate combine same",
+        [this] {
+            prompt("Citation key of the item that stays", "", [this](const std::string& key) {
+                if (!key.empty()) run_command("merge % " + quoted(key));
+            });
+        },
+        no_item);
+    add(
+        "Stop adding PDFs", "Of a folder; what is added stays", "cancel import abort",
+        [this] { stop_adding(); }, adding_.expired() ? "no folder is being added" : "");
     add("Find duplicates", "Items that seem to be the same work", "double twice same", command("duplicates"));
     add("History of item", "Every change to it, when and from which device", "log changes",
         command("history %"), no_item);

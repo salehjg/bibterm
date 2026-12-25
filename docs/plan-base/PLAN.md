@@ -434,9 +434,22 @@ You can also run it on your own library.
 
 ### Other imports
 
-`bibterm add` also accepts a DOI, arXiv ID, ISBN or `.bib` file. If the work is already there, nothing is added
-unless you say `--again`. If it is there without a file, as after importing a `.bib` file, the PDF is attached
-to it. `bibterm duplicates` lists items that seem to be the same work. `bibterm config set lookup=off` turns off
+`bibterm add` also accepts a DOI, arXiv ID, ISBN, `.bib` file, or a folder, of which it adds all PDFs.
+
+**Files find their item.** If the work is already there, no second item is made. A PDF becomes its main file, or an
+attachment if it has one; the same content is never added twice. The work is recognized by its DOI, arXiv ID, ISBN, or title
+and year. The PDF of a preprint also belongs to the published work with the same title and first author, although that has
+another DOI. If it only turns out later what a PDF is, by the user or in the background, its item is merged into the one
+that was there.
+
+**Merging loses nothing.** The item that stays gets the files, tags and collections, and the fields that it lacks. The other
+one goes into the trash as it was, and `undo` brings it back. Who still has one of its files open uploads to the item that
+stays. `bibterm merge` does the same by hand.
+
+**A large folder** is added file by file. If the services do not answer three times in a row, the rest is added at once and
+identified in the background.
+
+`bibterm duplicates` lists items that seem to be the same work. `bibterm config set lookup=off` turns off
 online lookup. What you type yourself always wins over what is found.
 
 BibTeX is generated from the record. Citation keys are created as author, year and title word, and
@@ -734,10 +747,11 @@ pipes, ssh and sockets are all file descriptors, so one `Channel` class covers t
 
 ```
 bibterm connect HOST | --local | --socket PATH    --data DIR
-bibterm add FILE|DOI|ARXIV|ISBN|BIB     --type --to COLLECTION --tag --again
+bibterm add FILE|FOLDER|DOI|ARXIV|ISBN|BIB  --type --to COLLECTION --tag --again
 bibterm lookup ITEM                     look it up again
 bibterm accept ITEM                     NUMBER | DOI | none
 bibterm duplicates
+bibterm merge ITEM INTO
 bibterm citing | references ITEM WORDS   --to COLLECTION --sort --limit --all
 bibterm text | annotations ITEM
 bibterm search QUERY                    --sort --json

@@ -72,6 +72,8 @@ class App {
     bool is_local() const { return !connection_.contains("ssh") && !connection_.contains("socket"); }
     std::vector<Choice> library_commands();  // what concerns the library as a whole
     const json& connection() const { return connection_; }
+    void add_folder(const fs::path& folder, const json& defaults, const std::string& place);  // all its PDFs
+    void stop_adding();
     void back_up(const std::string& folder);  // if empty: where it went the last time
     void check(bool repair, bool from_backup);
     void clean_up();
@@ -94,6 +96,9 @@ class App {
     std::vector<Choice> commands();
     void run_command(const std::string& command);
     void create(const std::string& kind, const json& record);
+    struct Adding;
+    void add_next(std::shared_ptr<Adding> adding);
+    std::shared_ptr<List> added_page(const Adding& adding);
     void connect(const json& connection);
     void leave();
     void used(const std::string& name);
@@ -107,6 +112,7 @@ class App {
     std::vector<std::shared_ptr<List>> opened_;        // on top of the items
     bool on_the_left_ = true, from_the_left_ = false;  // where the keys go, and went before a list was opened
     Place place_;
+    std::weak_ptr<Adding> adding_;     // of a folder, as long as it goes on
     std::string reminder_;             // of files that are not uploaded, and of backups
     std::deque<std::string> running_;  // slow jobs, in their order
     std::string progress_;             // of the first one

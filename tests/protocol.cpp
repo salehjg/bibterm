@@ -179,6 +179,12 @@ TEST_CASE("a frontend can do everything through the protocol") {
     server.answer = "[\"ui\"]";
     CHECK(gui.call("ai.tags", {{"id", id}}) == json::array({"ui"}));
 
+    // One of two that are the same.
+    const json twin =
+        gui.call("record.create",
+                 {{"kind", "item"}, {"record", {{"fields", {{"title", "A twin"}}}, {"tags", {"twin"}}}}});
+    CHECK(gui.call("item.merge", {{"id", twin["id"]}, {"into", vague["id"]}})["id"] == vague["id"]);
+
     // Settings in words, and the data folder. This engine was told its folder, so the client has to remember
     // another.
     const json settings = gui.call("setting.list");

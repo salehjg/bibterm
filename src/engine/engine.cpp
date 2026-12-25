@@ -166,7 +166,7 @@ json Engine::edit(const std::string& kind, const std::string& ref, const json& c
             const std::string path = string_at(change, "path");
             const std::string property = path.substr(std::min<size_t>(1, path.size()), path.find('/', 1) - 1);
             if (path.size() < 2 || path[0] != '/' || fixed.contains(property) ||
-                (kind == "item" && (property == "files" || property == "lookup")))
+                (kind == "item" && (property == "files" || property == "lookup" || property == "merged")))
                 throw Error("invalid", "cannot edit " + path);
             const json::json_pointer pointer(path);
             const json current = record.contains(pointer) ? record.at(pointer) : json();
@@ -279,7 +279,7 @@ void Engine::validate(const std::string& kind, json& record) {
 void Engine::validate_item(json& item) {
     static const std::set<std::string> known{"id",    "rev",     "created", "modified", "library",
                                              "type",  "citekey", "fields",  "tags",     "collections",
-                                             "files", "trashed", "lookup"};
+                                             "files", "trashed", "lookup",  "merged"};
     static const json defaults{{"type", "other"},
                                {"library", "main"},
                                {"fields", json::object()},
@@ -305,6 +305,7 @@ void Engine::validate_item(json& item) {
         if (collection->at("library") != item["library"])
             throw Error("invalid", "that collection is in another library");
     }
+    if (!item.value("trashed", false)) item.erase("merged");  // it stands for itself again
     if (!item["fields"].is_object()) throw Error("invalid", "fields must be an object");
     json fields = json::object();
     for (auto& [name, value] : item["fields"].items()) {
@@ -411,6 +412,9 @@ json Engine::undo(const std::string& kind, const std::string& ref) {
                     throw Error("not_found", "the content of " + file["name"].get<std::string>() +
                                                  " was removed by prune, so this cannot be undone");
         if (latest.is_object()) record["rev"] = latest["rev"];
+        // Whoever takes back a merge does not want it to happen again when the item is identified.
+        if (latest.is_object() && latest.contains("merged") && record.contains("lookup"))
+            record["lookup"]["separate"] = true;
         return save(kind, record);
     });
 }

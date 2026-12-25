@@ -230,9 +230,10 @@ const std::map<std::string, Handler> kMethods{
     {"item.import",
      [](Request& r) {
          return r.engine.import_item(r.params.at("source"), r.params.value("defaults", json::object()),
-                                     r.params.value("again", false));
+                                     r.params.value("again", false), r.params.value("later", false));
      }},
     {"item.lookup", [](Request& r) { return r.engine.look_up(r.str("id")); }},
+    {"item.merge", [](Request& r) { return r.engine.merge_items(r.str("id"), r.str("into")); }},
     {"item.accept", [](Request& r) { return r.engine.accept(r.str("id"), r.str("suggestion", "")); }},
     {"item.citations", [](Request& r) { return r.engine.citations(r.params); }},
     {"item.duplicates", [](Request& r) { return r.engine.duplicates(); }},

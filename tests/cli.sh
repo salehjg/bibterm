@@ -144,6 +144,32 @@ bibterm add title="Long" citekey=long abstract="$(seq -s " and " 200)" > /dev/nu
 has "$(bibterm show long)" "199 and 200"
 bibterm rm long --forever
 
+step "a whole folder"
+mkdir -p "shelf/deep er" shelf/.hidden shelf/folder.pdf
+make_pdf "shelf/one.pdf" "The first of the shelf" "It is about ravens."
+make_pdf "shelf/deep er/two.PDF" "The second of the shelf" "It is about crows."
+cp shelf/one.pdf "shelf/deep er/again.pdf"
+cp shelf/one.pdf shelf/.hidden/no.pdf
+echo text > shelf/readme.txt
+out=$(bibterm add shelf --to Shelf 2>&1)
+has "$out" "Found 3 PDFs in shelf; other files, left out: 1"
+has "$out" "3 files: 2 new, 1 already there"
+[ "$(bibterm --json ls in:Shelf | grep -c '"citekey"')" = 2 ] || fail "not two items"
+has "$(bibterm add shelf 2>&1)" "3 files: 3 already there"
+refused bibterm add shelf/.hidden/none
+mkdir empty
+refused bibterm add empty
+has "$out" "there is no PDF in empty"
+
+step "one item of two"
+bibterm add title="Twice, the one that stays" citekey=stays > /dev/null
+bibterm add title="Twice, the one that goes" citekey=goes date=1999 --tag moved > /dev/null
+out=$(bibterm merge goes stays)
+has "$out" "1999"
+has "$out" "moved"
+hasnt "$(bibterm ls)" "the one that goes"
+has "$(bibterm ls is:trashed)" "the one that goes"
+
 step "settings say what they mean"
 out=$(bibterm config ls)
 has "$out" "ocr = off  (default)"

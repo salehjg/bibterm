@@ -119,16 +119,42 @@ static std::vector<std::string> marks(const json& item) {
 }
 
 // Tells whether a library has a work already.
-std::function<std::optional<json>(const json&)> Engine::known_works(const std::string& library) {
+std::function<std::optional<json>(const json&)> Engine::known_works(const std::string& library,
+                                                                    const std::string& except) {
     std::map<std::string, json> known;
     for (auto& item : db_.find("item"))
-        if (!item.value("trashed", false) && item["library"] == library)
+        if (!item.value("trashed", false) && item["library"] == library && item["id"] != except)
             for (auto& mark : marks(item)) known.emplace(mark, item);
     return [known](const json& record) -> std::optional<json> {
         for (auto& mark : marks(record))
             if (const auto found = known.find(mark); found != known.end()) return found->second;
         return std::nullopt;
     };
+}
+
+static std::string first_family(const json& record) {
+    const json authors = record.at("fields").value("author", json::array());
+    if (!authors.is_array() || authors.empty() || !authors[0].is_string()) return "";
+    const std::string name = authors[0];
+    return fold(name.substr(0, name.find(',')));
+}
+
+// The item that a file with this record belongs to. A preprint also belongs to the published work, which has
+// another DOI and often another year, but the same title and first author.
+std::optional<json> Engine::home_of(const json& record, const std::string& library,
+                                    const std::string& except) {
+    if (auto same = known_works(library, except)(record)) return same;
+    const json named = record["fields"].value("title", json());
+    const std::string title = named.is_string() ? fold(named) : "", author = first_family(record);
+    if (record.value("type", "") != "preprint" || weight(title) < 20 || author.empty()) return std::nullopt;
+    for (auto& item : db_.find("item")) {
+        const json name = item["fields"].value("title", json());
+        if (item["id"] != except && item["library"] == library && !item.value("trashed", false) &&
+            item["type"] != "preprint" && name.is_string() && fold(name) == title &&
+            first_family(item) == author)
+            return item;
+    }
+    return std::nullopt;
 }
 
 json Engine::duplicates() {
@@ -212,7 +238,7 @@ json Engine::placed(const json& item, const json& defaults) {
     return changes.empty() ? item : edit("item", item["id"], changes);
 }
 
-json Engine::import_item(const json& source, const json& defaults, bool again) {
+json Engine::import_item(const json& source, const json& defaults, bool again, bool later) {
     const std::string library = defaults.value("library", "main");
     json item = defaults, attached = json::array();
     const json given = defaults.value("fields", json::object());  // what the user typed always wins
@@ -228,7 +254,8 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
                     return {{"status", "exists"}, {"item", placed(other, defaults)}};
         attached.push_back(file);
         title = fs::path(name).stem();
-        found = identify(hash, name, title, remembering(true));
+        const Fetch nobody = [](const std::string&, const Headers&) { return Response{}; };
+        found = identify(hash, name, title, later ? nobody : remembering(true));
     } else {
         const std::string text = source.value("id", "");
         const json offered = source.value("record", json());  // from a list of citations
@@ -252,13 +279,15 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
     if (found.match) {
         item["fields"] = combined(found.match->record["fields"], given);
         if (!item.contains("type")) item["type"] = found.match->record["type"];
-        const auto same = again ? std::nullopt : known_works(library)(item);
+        const auto same = again              ? std::nullopt
+                          : attached.empty() ? known_works(library)(item)
+                                             : home_of(item, library, "");
         if (same) {
-            // Typical after importing a .bib file: the item is there and waits for its PDF.
-            const bool wants_file = !attached.empty() && std::ranges::none_of((*same)["files"], [](auto& f) {
-                return f["role"] == "main";
-            });
-            if (!wants_file) return {{"status", "exists"}, {"item", placed(*same, defaults)}};
+            if (attached.empty()) return {{"status", "exists"}, {"item", placed(*same, defaults)}};
+            // Typical after importing a .bib file: the item is there and waits for its PDF. If it has one,
+            // this is another version of the work.
+            if (std::ranges::any_of((*same)["files"], [](auto& f) { return f["role"] == "main"; }))
+                attached[0]["role"] = "attachment";
             add_file((*same)["id"], attached[0]);
             return {{"status", "attached"}, {"item", placed(get("item", (*same)["id"]), defaults)}};
         }
@@ -276,6 +305,7 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
             item["citekey"] = free_citekey(make_citekey(item["fields"]), "");
             item["lookup"]["citekey"] = item["citekey"];
         }
+        if (again) item["lookup"]["separate"] = true;
         item["lookup"]["status"] = status;
         item["lookup"]["suggestions"] = suggestion_list(found);
         return {{"status", status}, {"item", create("item", item, attached)}};
@@ -286,10 +316,15 @@ json Engine::import_item(const json& source, const json& defaults, bool again) {
 json Engine::apply(const std::string& ref, const json& record, bool replace) {
     return write([&] {
         json item = get("item", ref);
+        const json lookup = item.value("lookup", json::object());
         item["fields"] =
             replace ? combined(item["fields"], record["fields"]) : combined(record["fields"], item["fields"]);
         if (record["type"] != "other" && (replace || item["type"] == "other")) item["type"] = record["type"];
-        const json lookup = item.value("lookup", json::object());
+        // It came as a file whose details were only guessed, and now it turns out that the work was here
+        // before.
+        if (lookup.contains("citekey") && !lookup.value("separate", false) && !item.value("trashed", false))
+            if (const auto same = home_of(item, item["library"], item["id"]))
+                return merge_items(item["id"], (*same)["id"]);
         if (item["citekey"] == lookup.value("citekey", "")) item.erase("citekey");
         item.erase("lookup");
         return save("item", item);
@@ -304,10 +339,12 @@ json Engine::look_up(const std::string& ref) {
         return value.is_string() ? value.get<std::string>() : "";
     };
     const bool guessed = item.contains("lookup");
+    const auto identified = [&](const json& record) -> json {
+        const json saved = apply(item["id"], record, guessed);
+        return {{"status", saved["id"] == item["id"] ? "found" : "attached"}, {"item", saved}};
+    };
     for (const std::string& known : {field("doi"), field("eprint"), field("isbn")})
-        if (const auto id = Lookup::recognize(known))
-            return {{"status", "found"},
-                    {"item", apply(item["id"], Lookup(fetch).by_id(*id).record, guessed)}};
+        if (const auto id = Lookup::recognize(known)) return identified(Lookup(fetch).by_id(*id).record);
 
     const Fetch services = remembering();
     Identified found;
@@ -325,7 +362,7 @@ json Engine::look_up(const std::string& ref) {
         const Identified by_title = Lookup(services).identify(clues);
         if (by_title.match || found.suggestions.empty()) found = by_title;
     }
-    if (found.match) return {{"status", "found"}, {"item", apply(item["id"], found.match->record, guessed)}};
+    if (found.match) return identified(found.match->record);
     const std::string status = !found.complete ? "retry" : found.suggestions.empty() ? "unknown" : "unsure";
     return write([&]() -> json {
         json now = get("item", item["id"]);

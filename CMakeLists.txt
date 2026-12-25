@@ -42,7 +42,7 @@ target_link_libraries(bibterm-pdf PRIVATE bibterm_options json mupdf)
 
 add_library(bibterm_client STATIC
     src/client/client.cpp src/client/workspace.cpp src/client/backup.cpp src/client/display.cpp
-    src/client/citations.cpp src/client/editing.cpp src/client/library.cpp
+    src/client/citations.cpp src/client/editing.cpp src/client/library.cpp src/client/importing.cpp
     src/client/migrate.cpp src/client/zotero.cpp src/client/papis.cpp)
 target_link_libraries(bibterm_client PUBLIC bibterm_core PRIVATE fkyaml)
 
@@ -56,7 +56,7 @@ target_link_libraries(bibterm PRIVATE bibterm_client cli11)
 target_precompile_headers(bibterm PRIVATE <CLI11.hpp> <nlohmann/json.hpp>)
 
 add_library(bibterm_tui_lib STATIC src/tui/keys.cpp src/tui/list.cpp src/tui/box.cpp src/tui/app.cpp
-    src/tui/places.cpp src/tui/pages.cpp src/tui/data.cpp src/tui/commands.cpp)
+    src/tui/places.cpp src/tui/pages.cpp src/tui/data.cpp src/tui/adding.cpp src/tui/commands.cpp)
 target_link_libraries(bibterm_tui_lib PUBLIC bibterm_client ftxui::component)
 add_executable(bibterm-tui src/tui/main.cpp)
 target_link_libraries(bibterm-tui PRIVATE bibterm_tui_lib cli11)

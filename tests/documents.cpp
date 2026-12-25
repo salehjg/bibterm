@@ -1,13 +1,19 @@
 // Reading PDFs, identifying them and importing them. The PDFs are made here, and the web services are played.
 
+#include <sys/socket.h>
+#include <unistd.h>
 #include <map>
+#include <thread>
 
+#include "client/importing.hpp"
 #include "core/bibtex.hpp"
 #include "core/csl.hpp"
 #include "core/document_text.hpp"
 #include "core/fold.hpp"
 #include "core/process.hpp"
+#include "engine/server.hpp"
 #include "helpers.hpp"
+#include "rpc/socket.hpp"
 
 namespace {
 
@@ -461,6 +467,199 @@ TEST_CASE("a language model may find the title, but the rules decide") {
     }
 }
 
+TEST_CASE("a file that is identified later goes to the item that is there") {
+    Folder folder;
+    Engine e(folder);
+    Services services;
+    e.fetch = services.fetch();
+    services.add("10.1000/right", kTitle, {"Tester", "Writer"});
+    const json shelf = e.collection("main", "Shelf", true), inbox = e.collection("main", "Inbox", true);
+    const json mine = make(e, "My own words for it",
+                           {{"fields", {{"doi", "10.1000/right"}, {"rating", 5}}},
+                            {"collections", {shelf["id"]}},
+                            {"tags", {"old"}}});
+    const json defaults{{"collections", {inbox["id"]}}, {"tags", {"new"}}};
+    const json file = source(e, pdf({paper(kTitle, "Nobody known")}));
+    const auto import = [&](bool again = false) { return e.import_item(file, defaults, again); };
+
+    SUBCASE("because the user says what it is") {
+        const json unsure = import()["item"];
+        e.edit("item", unsure["id"], json::array({{{"path", "/fields/remark"}, {"new", "typed meanwhile"}}}));
+        const json saved = e.accept(unsure["id"], "10.1000/right");
+        CHECK(saved["id"] == mine["id"]);
+        CHECK(saved["fields"]["title"] == "My own words for it");
+        CHECK(saved["fields"]["rating"] == 5);
+        CHECK(saved["fields"]["remark"] == "typed meanwhile");
+        CHECK(saved["tags"] == json{"old", "new"});
+        CHECK(saved["collections"].size() == 2);
+        CHECK(saved["files"][0]["role"] == "main");
+        CHECK(e.search("", "title", 0, 0)["total"] == 1);
+        CHECK(e.search("is:unsure", "title", 0, 0)["total"] == 0);
+        CHECK(e.duplicates().empty());
+        CHECK(import()["status"] == "exists");
+
+        // Somebody has the file open under its old item, and uploads it only now.
+        const json opened = unsure["files"][0];
+        const json later = e.commit_file(unsure["id"], opened["id"], store(e, "annotated"),
+                                         json::array({opened["versions"][0]["id"]}));
+        CHECK(later["item"]["id"] == mine["id"]);
+        CHECK(later["item"]["files"][0]["versions"].size() == 2);
+        CHECK(e.add_file(unsure["id"],
+                         {{"hash", store(e, "a note")}, {"name", "notes.md"}, {"role", "note"}})["id"] ==
+              mine["id"]);
+
+        // Taken back, both are there, and it is not done again behind the user's back.
+        const json back = e.undo("item", unsure["id"]);
+        CHECK_FALSE(back.contains("merged"));
+        CHECK_FALSE(back.value("trashed", false));
+        CHECK(back["files"].size() == 1);
+        CHECK(e.search("", "title", 0, 0)["total"] == 2);
+        CHECK(e.accept(unsure["id"], "10.1000/right")["id"] == unsure["id"]);
+        CHECK(e.duplicates().size() == 1);
+    }
+    SUBCASE("because a service did not answer before") {
+        services.down = true;
+        const json good = source(e, pdf({paper(kTitle, "Ann Tester", {"10.1000/right"})}));
+        const json waiting = e.import_item(good, defaults, false);
+        CHECK(waiting["status"] == "retry");
+        services.down = false;
+        e.reindex();
+        e.work();  // in the background
+        CHECK(e.get("item", mine["id"])["files"].size() == 1);
+        CHECK(e.get("item", waiting["item"]["id"])["trashed"] == true);
+        CHECK(e.work_status()["lookup"] == 0);
+        CHECK(e.search("", "title", 0, 0)["total"] == 1);
+    }
+    SUBCASE("because it is looked up again") {
+        const json good = source(e, pdf({paper(kTitle, "Ann Tester", {"10.1000/right"})}));
+        const json waiting = e.import_item(good, defaults, false, true);
+        CHECK(waiting["status"] == "retry");
+        CHECK(services.asked == 0);  // nobody was asked, because it should be done later
+        const json result = e.look_up(waiting["item"]["id"]);
+        CHECK(result["status"] == "attached");
+        CHECK(result["item"]["id"] == mine["id"]);
+    }
+    SUBCASE("but not if the user wants it to be another item") {
+        const json own = import(true)["item"];
+        CHECK(e.accept(own["id"], "10.1000/right")["id"] == own["id"]);
+        // Neither an item that did not come from a file.
+        const json typed = make(e, kTitle);
+        CHECK(e.look_up(typed["id"])["item"]["id"] == typed["id"]);
+    }
+    CHECK(e.check(false)["problems"].empty());
+}
+
+TEST_CASE("the PDF of a preprint belongs to the published work") {
+    Folder folder;
+    Engine e(folder);
+    Services services;
+    e.fetch = services.fetch();
+    services.add("10.48550/arxiv.2210.01465", kTitle, {"Tester", "Writer"});
+    services.works["10.48550/arxiv.2210.01465"]["type"] = "posted-content";
+    const json file = source(e, pdf({paper(kTitle, "Ann Tester", {"arXiv:2210.01465v1"})}));
+    json fields{{"title", lower(kTitle)},
+                {"doi", "10.1000/journal"},
+                {"date", "2023"},
+                {"author", {"Tester, A.", "Writer, B."}}};
+    SUBCASE("with the same first author") {
+        const json published = make(e, "", {{"type", "journal-article"}, {"fields", fields}});
+        const json result = e.import_item(file, json::object(), false);
+        CHECK(result["status"] == "attached");
+        CHECK(result["item"]["id"] == published["id"]);
+        CHECK(result["item"]["fields"] == published["fields"]);
+    }
+    SUBCASE("but not with another one") {
+        fields["author"] = {"Writer, B.", "Tester, A."};
+        make(e, "", {{"type", "journal-article"}, {"fields", fields}});
+        CHECK(e.import_item(file, json::object(), false)["status"] == "found");
+    }
+    SUBCASE("and its DOI alone still makes an item") {
+        make(e, "", {{"type", "journal-article"}, {"fields", fields}});
+        CHECK(e.import_item({{"id", "arXiv:2210.01465"}}, json::object(), false)["status"] == "found");
+    }
+}
+
+TEST_CASE("a folder is added although no service answers") {
+    Folder folder;
+    Engine e(folder.path / "data");
+    int asked = 0;
+    e.fetch = [&](const std::string&, const Headers&) { return ++asked, Response{}; };
+    const fs::path socket = folder.path / "engine.sock", shelf = folder.path / "shelf";
+    fs::create_directories(shelf);
+    for (int i = 0; i < 8; ++i)
+        write_file(shelf / (std::to_string(i) + ".pdf"),
+                   pdf({paper(kTitle + std::to_string(i), "Ann Tester", {"10.1000/" + std::to_string(i)})}));
+    const int listener = listen_socket(socket);
+    std::thread engine([&] {
+        const int client = accept(listener, nullptr, nullptr);
+        Channel channel(client, client);
+        try {
+            serve(channel, [&]() -> Engine& { return e; });
+        } catch (const std::exception&) {  // the client is gone
+        }
+        close(client);
+    });
+    std::vector<int> each;
+    {
+        Client client(json{{"socket", socket.string()}});
+        Imports imports(json::object());
+        for (auto& file : pdfs_in(shelf).pdfs) {
+            const int before = asked;
+            CHECK(imports.add(client, file)["status"] == "retry");
+            each.push_back(asked - before);
+        }
+        CHECK(imports.summary() == "8 files: 8 identified later, in the background");
+    }
+    engine.join();
+    close(listener);
+    for (int i = 0; i < 8; ++i) CHECK((each[static_cast<size_t>(i)] > 0) == (i < 3));
+    CHECK(e.work_status()["lookup"] == 8);  // nothing is forgotten
+}
+
+TEST_CASE("two items become one") {
+    Folder folder;
+    Engine e(folder);
+    const json place = e.collection("main", "A", true);
+    auto with = [&](const std::string& title, const json& files, json more = json::object()) {
+        more["fields"]["title"] = title;
+        return e.create("item", more, files);
+    };
+    const std::string same = store(e, "same"), other = store(e, "other");
+    const json into = with("Stays", {{{"hash", same}, {"name", "paper.pdf"}}}, {{"citekey", "stays"}});
+    const json item = with("Goes",
+                           {{{"hash", other}, {"name", "paper.pdf"}},
+                            {{"hash", same}, {"name", "copy.pdf"}, {"role", "attachment"}}},
+                           {{"citekey", "goes"},
+                            {"tags", {"x"}},
+                            {"collections", {place["id"]}},
+                            {"fields", {{"date", "2020"}}}});
+    const json merged = e.merge_items("goes", "stays");
+    CHECK(merged["id"] == into["id"]);
+    CHECK(merged["fields"] == json{{"title", "Stays"}, {"date", "2020"}});
+    CHECK(merged["tags"] == json::array({"x"}));
+    CHECK(merged["collections"] == json::array({place["id"]}));
+    REQUIRE(merged["files"].size() == 2);  // the same content is not there twice
+    CHECK(merged["files"][1]["name"] == "paper (2).pdf");
+    CHECK(merged["files"][1]["role"] == "attachment");
+    const json gone = e.get("item", item["id"]);
+    CHECK(gone["trashed"] == true);
+    CHECK(gone["files"] == item["files"]);  // nothing of it is lost
+
+    CHECK(code_of([&] { e.merge_items("stays", "stays"); }) == "invalid");
+    CHECK(code_of([&] { e.merge_items(item["id"], "stays"); }) == "invalid");  // it is in the trash
+    CHECK(code_of([&] { e.merge_items("stays", "nope"); }) == "not_found");
+    CHECK(code_of([&] { e.edit("item", item["id"], json::array({{{"path", "/merged"}, {"new", "x"}}})); }) ==
+          "invalid");
+    e.create("library", {{"id", "second"}, {"name", "Second"}});
+    const json far = make(e, "Far away", {{"library", "second"}});
+    CHECK(code_of([&] { e.merge_items("stays", far["id"]); }) == "invalid");
+    // Back from the trash, and then the other way round: no circle.
+    e.edit("item", item["id"], json::array({{{"path", "/trashed"}, {"old", true}, {"new", nullptr}}}));
+    CHECK_FALSE(e.get("item", item["id"]).contains("merged"));
+    e.merge_items("stays", item["id"]);
+    CHECK(e.add_file(into["id"], {{"hash", store(e, "more")}, {"name", "more.txt"}})["id"] == item["id"]);
+}
+
 TEST_CASE("importing") {
     Folder folder;
     Engine e(folder);
@@ -482,8 +681,16 @@ TEST_CASE("importing") {
         CHECK(item["tags"] == json::array({"new"}));
         CHECK(item["files"][0]["name"] == "download (3).pdf");
         CHECK(e.import_item(good, json::object(), false)["status"] == "exists");
-        CHECK(e.import_item(source(e, pdf({paper(kTitle, "Ann Tester", {"10.1000/right", "Another copy."})})),
-                            json::object(), false)["status"] == "exists");
+        // Another version of the PDF becomes an attachment, once.
+        const json copy = source(e, pdf({paper(kTitle, "Ann Tester", {"10.1000/right", "Another copy."})}));
+        result = e.import_item(copy, json::object(), false);
+        CHECK(result["status"] == "attached");
+        CHECK(result["item"]["id"] == item["id"]);
+        CHECK(result["item"]["files"][0]["role"] == "main");
+        CHECK(result["item"]["files"][1]["role"] == "attachment");
+        CHECK(result["item"]["files"][1]["name"] == "download (3) (2).pdf");
+        CHECK(result["item"]["fields"] == item["fields"]);
+        CHECK(e.import_item(copy, json::object(), false)["status"] == "exists");
         CHECK(e.import_item({{"id", "https://doi.org/10.1000/RIGHT"}}, json::object(), false)["status"] ==
               "exists");
         CHECK(e.search("", "title", 0, 0)["total"] == 1);

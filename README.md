@@ -56,8 +56,14 @@ bibterm add paper.pdf --to HPC/GPU --tag read   # finds out what it is and fills
 bibterm add 10.1038/nature14539 arXiv:1706.03762 978-0-262-03384-8
 bibterm ls is:unsure                             # where bibterm was not certain
 bibterm accept ITEM 1                            # the first suggestion; or a DOI, or none
+bibterm add ~/papers                           # all PDFs in this folder and below
 bibterm duplicates
+bibterm merge ITEM INTO                        # one item of two
 ```
+
+A PDF whose work you have already goes to that item: as its main file, or as an attachment if it has one. This also works for
+the arXiv version of a published paper, and if it only turns out later what a PDF is. What cannot be identified is under
+"To identify" in `bibterm-tui`, or `bibterm ls is:unsure`.
 
 Title, authors or an ID from the PDF are sent to doi.org, Crossref, DataCite and Open Library to find its record.
 `bibterm config set lookup=off` turns that off. A record is only used without asking if it fits what is printed in

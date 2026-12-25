@@ -149,7 +149,7 @@ const std::vector<Binding>& bindings() {
          {Event::a},
          "a",
          "add",
-         "Add here: a DOI or file, the marked works, an attachment, a collection",
+         "Add here: a DOI, a file or a folder of PDFs, the marked works, an attachment, a collection",
          "Add",
          "import new doi pdf isbn arxiv bib file collection attach"},
         {Action::put,

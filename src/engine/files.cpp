@@ -47,9 +47,53 @@ json Engine::file_entry(const json& file) {
             {"versions", {new_version(id, file.value("hash", ""), json::array())}}};
 }
 
+static bool has_main(const json& item) {
+    return std::ranges::any_of(item["files"], [](auto& f) { return f["role"] == "main"; });
+}
+
+// The item itself, or the one it was merged into: somebody may still have its files open.
+json Engine::present(const std::string& ref) {
+    json item = get("item", ref);
+    while (item.value("trashed", false) && item.contains("merged")) item = get("item", item["merged"]);
+    return item;
+}
+
+json Engine::merge_items(const std::string& ref, const std::string& other) {
+    return write([&] {
+        json item = get("item", ref), into = get("item", other);
+        if (item["id"] == into["id"]) throw Error("invalid", "this is one and the same item");
+        for (const json* one : {&item, &into})
+            if (one->value("trashed", false))
+                throw Error("invalid", (*one)["citekey"].get<std::string>() + " is in the trash");
+        if (item["library"] != into["library"])
+            throw Error("invalid", "these items are in different libraries");
+        for (auto list : {"tags", "collections"})
+            for (auto& entry : item[list])
+                if (std::ranges::find(into[list], entry) == into[list].end()) into[list].push_back(entry);
+        for (auto& [name, value] : item["fields"].items())
+            if (!into["fields"].contains(name)) into["fields"][name] = value;
+        for (json file : item["files"]) {
+            // The same content need not be there twice, unless it has a history of its own.
+            const std::string known = text(into["files"]);
+            if (file["versions"].size() == 1 &&
+                known.find(file["versions"][0]["hash"].get<std::string>()) != known.npos)
+                continue;
+            if (file["role"] == "main" && has_main(into)) file["role"] = "attachment";
+            file["name"] = free_name(into, file["name"]);
+            into["files"].push_back(file);
+        }
+        into = save("item", into);
+        item["trashed"] = true;
+        item["merged"] = into["id"];
+        item.erase("lookup");
+        save("item", item);
+        return into;
+    });
+}
+
 json Engine::add_file(const std::string& ref, const json& file) {
     return write([&] {
-        json item = get("item", ref);
+        json item = present(ref);
         json entry = file_entry(file);
         for (auto& existing : item["files"])
             if (existing["id"] == entry["id"]) return item;  // repeated after a lost connection
@@ -62,7 +106,7 @@ json Engine::add_file(const std::string& ref, const json& file) {
 json Engine::commit_file(const std::string& ref, const std::string& id, const std::string& hash,
                          const json& parents) {
     return write([&]() -> json {
-        json item = get("item", ref);
+        json item = present(ref);
         json& file = file_of(item, id);
         const json version = new_version(id, hash, parents);
         auto listed = [](const json& list, const json& value) {

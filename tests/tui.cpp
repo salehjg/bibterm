@@ -459,6 +459,70 @@ TEST_CASE("cleaning up asks first, and moving leaves the old folder") {
     CHECK(t.ended);
 }
 
+TEST_CASE("a folder of PDFs") {
+    Terminal t;
+    t.add("Another item", "A");
+    const fs::path shelf = t.folder.path / "home" / "shelf";
+    fs::create_directories(shelf / "deep");
+    for (auto name : {"a.pdf", "b.pdf", "c.pdf", "deep/d.PDF", "readme.txt"})
+        std::ofstream(shelf / name) << "content of " << name;
+    std::ofstream(shelf / "deep" / "same as a.pdf") << "content of a.pdf";
+    t.start();
+    std::string screen = t.press("jla~/shelf/", {kEnter});
+    CHECK(has(screen, "Add 5 PDFs from"));
+    CHECK(has(screen, "y/n"));
+    t.press("n");
+    CHECK(t.client->call("item.search", {{"query", ""}})["total"] == 1);
+
+    t.press("a~/shelf", {kEnter});
+    fs::remove(shelf / "b.pdf");  // it disappears before it is its turn
+    t.hold = true;
+    CHECK(has(t.press("y"), "Adding PDF 1 of 5 …"));
+    // Other things go on in the meantime.
+    CHECK(has(t.press("/another", {kEnter}), "1/1"));
+    CHECK(has(t.press("a~/shelf", {kEnter}), "Another folder is still being added"));
+    CHECK(has(t.press("hq"), "Not finished yet: Adding PDF 1 of 5. Quit anyway? y/n"));
+    t.press("n");
+    t.hold = false;
+    t.finish_jobs();
+    screen = t.screen();
+    CHECK(has(screen, "Added from"));
+    CHECK(has(screen, "New items                       3"));
+    CHECK(has(screen, "Already there                   1"));
+    CHECK(has(screen, "Failed                          1"));
+    CHECK(has(screen, "Failed                          b.pdf: cannot read"));
+    CHECK(has(screen, "Other files                     1, left out"));
+    CHECK(t.client->call("item.search", {{"query", "in:A"}})["total"] == 4);
+
+    // Stopped after the first one.
+    std::ofstream(shelf / "e.pdf") << "e";
+    t.press("h");
+    t.press("l");
+    t.hold = true;
+    t.press("a~/shelf", {kEnter});
+    t.hold = false;
+    t.finish_jobs();
+    t.hold = true;
+    t.press("y", {Event::CtrlP});
+    t.press("stop adding", {kEnter});
+    t.hold = false;
+    t.finish_jobs();
+    CHECK(has(t.screen(), "Not added yet                   4; add the folder again to go on"));
+    fs::create_directories(shelf / "none");
+    t.press("h");
+    CHECK(has(t.press("a~/shelf/none", {kEnter}), "There is no PDF in"));
+}
+
+TEST_CASE("an item is merged into another one") {
+    Terminal t;
+    t.add("First", "A");
+    t.start();
+    t.press("l", {Event::CtrlP});
+    CHECK(has(t.press("merge", {kEnter}), "Citation key of the item that stays"));
+    t.press("other", {kEnter});
+    CHECK(read_file(t.folder.path / "ran") == "merge|anonfirst|other|");
+}
+
 TEST_CASE("a note can be written without having set an editor") {
     Terminal t;
     const std::string id = t.add("First", "A")["id"], path = std::getenv("PATH");

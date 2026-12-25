@@ -154,17 +154,22 @@ These take `hash` and `name` of a file. Pages start at 1. A `box` is left, top, 
 
 | Method | Parameters | Result |
 |---|---|---|
-| `item.import` | `source`: `{"file": {"hash", "name"}}` or `{"id": DOI, arXiv ID or ISBN}`; `defaults`: a record; `again` | `status` and `item` |
+| `item.import` | `source`: `{"file": {"hash", "name"}}` or `{"id": DOI, arXiv ID or ISBN}`; `defaults`: a record; `again`; `later` | `status` and `item` |
 | `item.lookup` | `id` | `status` and `item` |
 | `item.citations` | `id` of an item, or `openalex` of a work from such a list; `direction`: `citing` or `cited`, `query`, `sort`: `date`, `cited`, `title`, `author` or `journal`, `limit`, `cursor`, `collection`, `key` | `total`, `works`, `left_out`, and `cursor` for the next page |
+| `item.merge` | `id`, `into` | The item that stays. It gets the files, tags and collections of the other one, and the fields that it lacks. The other one goes into the trash; `record.undo` brings it back |
 | `item.accept` | `id`, `suggestion`: its ID, or empty for "none of them" | The item |
 | `bibtex.import` | `text`, `defaults` | `added` citation keys and `problems` |
 | `bibtex.export` | `query` | Text |
 | `csl.export` | `query` | CSL-JSON |
 
 `status` is `found`, `unsure` (the user should pick a suggestion), `unknown`, `retry` (a service did not answer; the
-engine repeats it later), `exists`, `attached` (the file was added to an item that lacked it) or `added` (without a
-lookup). An item that `exists` still gets the collections and tags in `defaults`.
+engine repeats it later), `exists`, `attached` (the file was added to an item that was there) or `added` (without a
+lookup). An item that `exists` still gets the collections and tags in `defaults`. With `later`, no service is
+asked now, and the file is identified in the background.
+
+If an item that came as a file is identified later, and its work is there already, `item.lookup` and `item.accept` merge it
+into that item and return it; then `item.lookup` has the status `attached`.
 
 **`item.citations`** asks openalex.org for works that cite an item, or that it cites. What the `collection` has already
 is `left_out`; without one, what the library has. Each work has an `id` (its DOI, or empty), its ID at `openalex`, a `record`, the number of

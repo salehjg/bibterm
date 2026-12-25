@@ -46,6 +46,9 @@ class Engine {
 
     // Files (files.cpp). `file` is {"hash", "name", "role"}, and optionally an "id" chosen by the client.
     json add_file(const std::string& ref, const json& file);
+    // Two items for the same work become one. `into` gets the files, tags and collections, and the fields
+    // that it lacks. The other one goes into the trash as it was, and record.undo brings it back.
+    json merge_items(const std::string& ref, const std::string& into);
     // Adds a version made from `parents`. Returns {"item", "version"}. Safe to repeat.
     json commit_file(const std::string& ref, const std::string& id, const std::string& hash,
                      const json& parents);
@@ -60,13 +63,16 @@ class Engine {
     // Adding and identifying (import.cpp). `source` is {"file": {"hash", "name", "role"}}, {"id": a DOI,
     // arXiv ID or ISBN} or a work from `citations`. Returns {"status", "item"}; the status is one of
     //   found     identified, and added
-    //   attached  the item was there already and had no main file; it has now
+    //   attached  the item was there already and has the file now; as an attachment if it had a main file
     //   exists    already there; it only gets the collections and tags. `again` adds it anyway.
     //   unsure    added with suggestions, see item.lookup
     //   unknown   added, but nothing similar was found
     //   retry     added, but a service did not answer; it is tried again later
     //   added     without looking anything up
-    json import_item(const json& source, const json& defaults, bool again);
+    // `later` asks no service now, so that many files are added quickly while these do not answer: "retry".
+    json import_item(const json& source, const json& defaults, bool again, bool later = false);
+    // These identify an item that is there. If it came as a file, and its work was here before under another
+    // item, it is merged into that one, which is returned. Then the status is "attached".
     json look_up(const std::string& ref);                        // tries again, for any item
     json accept(const std::string& ref, const std::string& id);  // the right DOI or ISBN; empty: none of them
     json duplicates();                                           // [{"reason", "items"}]
@@ -160,7 +166,10 @@ class Engine {
     json pages_of(const json& item, const TextSource& source);
     std::string excerpt(const json& item);
     void prepare(const json& item, const std::string& key);  // for questions
-    std::function<std::optional<json>(const json&)> known_works(const std::string& library);
+    std::function<std::optional<json>(const json&)> known_works(const std::string& library,
+                                                                const std::string& except = "");
+    std::optional<json> home_of(const json& record, const std::string& library, const std::string& except);
+    json present(const std::string& ref);
     json placed(const json& item, const json& defaults);
     json apply(const std::string& ref, const json& record, bool replace);
     void catch_up();

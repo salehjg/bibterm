@@ -12,6 +12,7 @@
 
 #include "client/display.hpp"
 #include "client/editing.hpp"
+#include "client/importing.hpp"
 #include "core/bibtex.hpp"
 #include "core/versions.hpp"
 #include "engine/engine.hpp"
@@ -1103,4 +1104,18 @@ TEST_CASE("times are shown as they are here") {
     CHECK(local_time("soon") == "soon");
     old.empty() ? unsetenv("TZ") : setenv("TZ", old.c_str(), 1);
     tzset();
+}
+
+TEST_CASE("a folder is searched for PDFs") {
+    Folder folder;
+    const fs::path shelf = folder.path / "shelf";
+    fs::create_directories(shelf / "b" / "c");
+    fs::create_directories(shelf / ".git");
+    for (auto name : {"z.pdf", "b/a.PDF", "b/c/d.pdf", ".git/no.pdf", ".hidden.pdf", "x.txt"})
+        std::ofstream(shelf / name) << name;
+    fs::create_symlink(shelf, shelf / "b" / "circle");
+    const FoundFiles found = pdfs_in(shelf);
+    CHECK(found.pdfs == std::vector<fs::path>{shelf / "b/a.PDF", shelf / "b/c/d.pdf", shelf / "z.pdf"});
+    CHECK(found.others == 1);
+    CHECK(code_of([&] { pdfs_in(shelf / "nothing"); }) == "not_found");
 }

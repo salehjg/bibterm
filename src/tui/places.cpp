@@ -310,6 +310,11 @@ void Items::add(const std::string& typed) {
     const Place place = app_.place();
     json defaults{{"library", place.library}, {"collections", json::array()}};
     if (!place.collection.empty()) defaults["collections"].push_back(place.collection);
+    std::error_code no_file;
+    if (const fs::path folder = expanded(typed); fs::is_directory(folder, no_file)) {
+        const fs::path whole = fs::absolute(folder).lexically_normal();
+        return app_.add_folder(whole.has_filename() ? whole : whole.parent_path(), defaults, place.name);
+    }
     app_.work_slowly(
         "Adding " + fs::path(typed).filename().string(),
         [this, source = expanded(typed), defaults](Client& client) -> Done {
@@ -406,8 +411,8 @@ std::string Items::why_not(Action action) const {
 bool Items::act(Action action) {
     if (action == Action::add) {
         app_.prompt(
-            "Add a DOI, arXiv ID, ISBN or file", "", [this](const std::string& source) { add(source); },
-            paths);
+            "Add a DOI, arXiv ID, ISBN, file or folder", "",
+            [this](const std::string& source) { add(source); }, paths);
         return true;
     }
     if (!current()) return false;
@@ -779,6 +784,7 @@ bool Chooser::act(Action action) {
 
 // ---------- Identifying ----------
 
+static const std::string kMerged = "You had this already, and the file is there now: ";
 std::vector<Action> Suggestions::actions() const {
     return {Action::into, Action::add, Action::remove, Action::back};
 }
@@ -801,9 +807,10 @@ void Suggestions::load() {
             const json result = client.call("item.lookup", {{"id", id}});
             return [self, result] {
                 self->item_ = result["item"];
-                if (result["status"] == "found") {
+                if (result["status"] == "found" || result["status"] == "attached") {
                     self->app_.close(*self);
-                    self->app_.say("This is " + one_line(self->item_));
+                    self->app_.say((result["status"] == "found" ? "This is " : kMerged) +
+                                   one_line(self->item_));
                 } else {
                     self->app_.say(
                         "Not certain. Take one with Enter, type its DOI with a, or say with d that it "
@@ -819,8 +826,8 @@ void Suggestions::accept(const std::string& id) {
     app_.work_slowly("Identifying " + plain(item_["citekey"]),
                      [this, item = item_["id"], id](Client& client) -> Done {
                          const json saved = client.call("item.accept", {{"id", item}, {"suggestion", id}});
-                         return [&app = app_, saved] {
-                             app.say("Saved " + one_line(saved));
+                         return [&app = app_, saved, merged = saved["id"] != item] {
+                             app.say((merged ? kMerged : "Saved ") + one_line(saved));
                              app.changed();
                          };
                      });

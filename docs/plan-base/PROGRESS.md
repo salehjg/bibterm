@@ -35,8 +35,18 @@ finds the works that cite an item, and has a full-screen frontend beside the com
 This found two older mistakes: an answer of the terminal itself could clear a message or cancel a question, and a list was
 drawn scrolled down before its height was known.
 
-## After the command palette
+## Folders of PDFs, and one item for each work
 
+| Check | Result |
+|---|---|
+| Five real PDFs from arXiv, with three entries from a `.bib` file, two of them for the published versions | Four go to their items, one is new |
+| A second version of a PDF | An attachment of the same item; the same content is not added again |
+| A PDF that is identified later: by the user, by a new lookup, in the background | Merged into the item that was there. Its fields stay, and nothing is lost |
+| Uploading a file that was opened before its item was merged; taking the merge back | Goes to the item that stays; both are there again |
+| 300 PDFs into 3,000 items, without lookups | 5.6 s; again, when all are there: 0.7 s |
+| Services that do not answer | After three files, the rest is added at once and identified later |
+
+## After the command palette
 **Notes could not be written on a machine without `vi`** (reported by the user), if no editor was set: the reason was
 replaced at once by "Nothing was changed". Now `bibterm-tui` asks once which of the installed editors to use and remembers
 it, and the reason stays on the screen if one does not start. Tested with real vim, with an editor that does not exist,

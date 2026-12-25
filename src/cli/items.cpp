@@ -9,6 +9,7 @@
 
 #include "cli/common.hpp"
 #include "client/citations.hpp"
+#include "client/importing.hpp"
 
 namespace bt {
 
@@ -35,6 +36,8 @@ void print_suggestions(const json& item) {
                                  key + " DOI\n");
 }
 
+const char* const kMerged = "You had this already. The file is there now:\n";
+
 void print_import(const std::string& name, const json& result) {
     static const std::map<std::string, std::string> meaning{
         {"found", ""},
@@ -59,7 +62,15 @@ void add(const AddOptions& o) {
     Strings files, bibliographies, ids;
     for (auto& source : o.sources) {
         std::error_code no_file;  // such as a long abstract, which cannot be a file name
-        if (fs::exists(source, no_file)) {
+        if (fs::is_directory(source, no_file)) {
+            const FoundFiles found = pdfs_in(source);
+            if (found.pdfs.empty()) throw Error("not_found", "there is no PDF in " + source);
+            if (!as_json)
+                std::cerr << "Found " << found.pdfs.size() << " PDFs in " << source
+                          << (found.others ? "; other files, left out: " + std::to_string(found.others) : "")
+                          << "\n";
+            for (auto& file : found.pdfs) files.push_back(file.string());
+        } else if (fs::exists(source, no_file)) {
             (fs::path(source).extension() == ".bib" ? bibliographies : files).push_back(source);
         } else {
             if (source.find('=') == source.npos || source.starts_with("http")) {
@@ -78,7 +89,6 @@ void add(const AddOptions& o) {
         base["collections"].push_back(collection_id(base["library"], path, true));
 
     json results = json::array();
-    bool failed = false;
     for (auto& file : bibliographies) {
         json defaults = base;
         defaults.erase("fields");
@@ -89,24 +99,37 @@ void add(const AddOptions& o) {
             for (auto& problem : results.back()["problems"]) std::cout << "  " << plain(problem) << "\n";
         }
     }
-    auto import = [&](const std::string& name, const json& source) {
+    Imports imports(base, o.again);
+    const bool several = files.size() + ids.size() > 1;
+    auto import = [&](const std::string& name, const std::function<json()>& call) {
         const bool tell = isatty(2) && !as_json;
-        if (tell) std::cerr << "Looking up " << name << " …" << std::flush;
+        const std::string place =
+            several ? std::to_string(results.size() + imports.failed.size() + 1) + " of " +
+                          std::to_string(files.size() + ids.size() + bibliographies.size()) + ": "
+                    : "";
+        if (tell) std::cerr << "Looking up " << place << name << " …" << std::flush;
         const auto clear = [&] { std::cerr << (tell ? "\r\033[K" : "") << std::flush; };
         try {
-            results.push_back(
-                engine().call("item.import", {{"source", source}, {"defaults", base}, {"again", o.again}}));
+            results.push_back(call());
             clear();
             if (!as_json) print_import(name, results.back());
         } catch (const Error& e) {
             clear();
-            if (files.size() + ids.size() == 1 || e.code == "unreachable") throw;
+            if (!several || e.code == "unreachable") throw;
             std::cerr << name << ": " << e.what() << "\n";  // the others may still work
-            failed = true;
+            imports.add_failed(name, e.what());
         }
     };
-    for (auto& id : ids) import(id, {{"id", id}});
-    for (auto& file : files) import(file, {{"file", upload_file(engine(), file, "main")}});
+    for (auto& id : ids)
+        import(id, [&] {
+            return engine().call("item.import",
+                                 {{"source", {{"id", id}}}, {"defaults", base}, {"again", o.again}});
+        });
+    for (auto& file : files) import(file, [&] { return imports.add(engine(), file); });
+    if (!as_json && files.size() > 1) {
+        std::cout << "\n" << imports.summary() << "\n";
+        if (imports.unclear() > 0) std::cout << "To see what is not identified: bibterm ls is:unsure\n";
+    }
     if (files.empty() && bibliographies.empty() && ids.empty()) {
         if (base["fields"].empty())
             throw Error("invalid", "nothing to add; give a file, a DOI, or fields such as title=\"...\"");
@@ -114,7 +137,7 @@ void add(const AddOptions& o) {
         if (!as_json) print_item_line(results.back());
     }
     if (as_json) readable(results);
-    if (failed) throw Error("failed", "not everything was added");
+    if (!imports.failed.empty()) throw Error("failed", "not everything was added");
 }
 
 // "1 3-5" or "all", as positions in a list of this size.
@@ -185,9 +208,9 @@ void add_item_commands(CLI::App& app) {
     static Strings values, removed;
 
     static AddOptions adding;
-    auto* c = app.add_subcommand(
-        "add",
-        "Add PDFs and other files, a DOI, arXiv ID or ISBN, .bib files, or an item given as NAME=VALUE...");
+    auto* c = app.add_subcommand("add",
+                                 "Add PDFs and other files, folders of PDFs, a DOI, arXiv ID or ISBN, .bib "
+                                 "files, or an item given as NAME=VALUE...");
     c->add_option("sources", adding.sources,
                   "What to add; fields such as title=\"...\" win over what is found")
         ->required();
@@ -241,6 +264,7 @@ void add_item_commands(CLI::App& app) {
     item_command("lookup", "Look an item up again, by its DOI, its PDF or its title")->callback([] {
         const json result = engine().call("item.lookup", {{"id", item}});
         if (!readable(result)) return;
+        if (result["status"] == "attached") std::cout << kMerged;
         print_item(result["item"]);
         print_suggestions(result["item"]);
     });
@@ -259,7 +283,9 @@ void add_item_commands(CLI::App& app) {
             name = suggestions[number - 1]["id"];
         }
         const json saved = engine().call("item.accept", {{"id", record["id"]}, {"suggestion", name}});
-        if (readable(saved)) print_item(saved);
+        if (!readable(saved)) return;
+        if (saved["id"] != record["id"]) std::cout << kMerged;
+        print_item(saved);
     });
     app.add_subcommand("duplicates", "List items that seem to be the same work")->callback([] {
         const json groups = engine().call("item.duplicates");
@@ -271,6 +297,13 @@ void add_item_commands(CLI::App& app) {
                 print_item_line(i);
             }
         }
+        if (!groups.empty()) std::cout << "To make one item of two: bibterm merge ITEM INTO\n";
+    });
+    c = item_command("merge", "Make one item of two: its files, tags and what the other one lacks go there");
+    c->add_option("into", name, "The item that stays. The first one goes into the trash")->required();
+    c->callback([] {
+        const json saved = engine().call("item.merge", {{"id", item}, {"into", name}});
+        if (readable(saved)) print_item(saved);
     });
     static CitationOptions citing;
     for (const char* direction : {"citing", "cited"}) {
