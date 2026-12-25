@@ -122,6 +122,13 @@ for database in usb/backup/snapshots/*/bibterm.db; do damage "$database"; done
 HOME=$work/srv/third refused bibterm restore usb/backup
 has "$out" "damaged"
 
+step "a backup that was killed at once can be repeated"
+mkdir usb/atonce
+touch usb/atonce/.bibterm-probe-abc usb/atonce/.bibterm-probe-abc.def
+anna bibterm backup usb/atonce > /dev/null
+[ "$(snapshots usb/atonce)" = 1 ] || fail "not one snapshot"
+[ -z "$(find usb/atonce -maxdepth 1 -name '.?*')" ] || fail "leftovers"
+
 step "an interrupted backup never looks complete"
 head -c 40000000 /dev/urandom > big
 anna bibterm attach nofile big > /dev/null

@@ -35,24 +35,30 @@ static void sync_disk(const fs::path& folder) {
     if (result != 0) fail_errno("cannot write " + folder.string());
 }
 
+// A file that shows whether the engine sees the same folder. One stays behind if a backup is killed at once.
+static const std::string kProbe = ".bibterm-probe-";
+static bool is_probe(const fs::path& path) { return path.filename().string().starts_with(kProbe); }
+
 json Backup::create(Client& client, size_t keep, bool verify, const Progress& progress) {
-    if (fs::exists(folder_) && !fs::is_empty(folder_) && !fs::exists(folder_ / "snapshots"))
+    if (fs::exists(folder_) && !fs::exists(folder_ / "snapshots") &&
+        !std::ranges::all_of(fs::directory_iterator(folder_), is_probe))
         throw Error("invalid", folder_.string() + " has other files in it; choose an empty folder");
     const bool fresh = !fs::exists(folder_);
     fs::create_directories(folder_);
     std::error_code ignored;  // some file systems of USB drives have no permissions
     if (fresh) fs::permissions(folder_, fs::perms::owner_all, ignored);
     const std::string id = new_id();
-    write_file(folder_ / id, "");
+    const fs::path probe = folder_ / (kProbe + id);
+    write_file(probe, "");
     try {
-        client.call("backup.check", {{"folder", folder_}, {"probe", id}});
+        client.call("backup.check", {{"folder", folder_}, {"probe", probe.filename()}});
     } catch (...) {
-        fs::remove(folder_ / id);
+        fs::remove(probe);
         if (fresh) fs::remove(folder_);
         throw;
     }
     fs::create_directories(folder_ / "snapshots");
-    fs::remove(folder_ / id);
+    fs::remove(probe);
     fs::create_directories(folder_ / "files");
     const FileLock lock(folder_ / "lock", FileLock::exclusive_soon);
     clean_interrupted();
@@ -95,6 +101,8 @@ json Backup::create(Client& client, size_t keep, bool verify, const Progress& pr
 // What an interrupted backup left, except complete contents: this one can use them.
 void Backup::clean_interrupted() {
     std::vector<fs::path> leftover;
+    for (auto& entry : fs::directory_iterator(folder_))
+        if (is_probe(entry)) leftover.push_back(entry.path());
     for (auto& entry : fs::directory_iterator(folder_ / "snapshots"))
         if (entry.path().filename().string()[0] == '.' ||
             (fs::exists(entry.path() / "bibterm.db") && !fs::exists(entry.path() / "manifest.json")))

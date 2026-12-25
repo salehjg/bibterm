@@ -52,6 +52,9 @@ nothing else worked in the meantime.
 This found two older mistakes: the text inside a frame had the colour of the frame, and a list could stay scrolled down
 although there was room for all of it.
 
+**A backup into a new folder that is killed within its first milliseconds** left a file there, and the next backup then
+refused the folder. In 400 more such attempts, 39 of them at this moment, every next backup worked.
+
 ## M8: what was checked
 
 | Check | Result |
