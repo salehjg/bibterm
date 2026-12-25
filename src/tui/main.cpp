@@ -140,8 +140,13 @@ int main(int argc, char** argv) {
             mailbox.close(true);
             screen.Exit();
         };
+        json next;
+        outside.restart = [&](const json& other) {
+            next = other;
+            outside.quit();
+        };
         outside.busy = [&] { return queue.busy(); };
-        App app(outside, plain(connection.value("ssh", connection.value("socket", "this machine"))), command);
+        App app(outside, connection, command);
 
         std::thread([&] {
             for (;;) mailbox.put(app.perform(client, connection, queue.next()));
@@ -188,6 +193,19 @@ int main(int argc, char** argv) {
         };
         screen.Loop(ftxui::CatchEvent(ftxui::Renderer(draw), handle));
         std::cout << std::flush;
+        if (!next.is_null()) {  // a new start is the simplest way to change everything at once
+            std::vector<std::string> arguments{argv[0]};
+            if (!data.empty() && next.contains("data")) {  // only for this start, as before
+                arguments.push_back("--data");
+                arguments.push_back(next["data"]);
+            } else {
+                save_connection(next);
+            }
+            std::vector<char*> pointers;
+            for (auto& argument : arguments) pointers.push_back(argument.data());
+            pointers.push_back(nullptr);
+            execv("/proc/self/exe", pointers.data());
+        }
         std::_Exit(0);  // the threads may still wait for the engine, which ends when this does
     } catch (const std::exception& e) {
         std::cerr << "bibterm-tui: " << e.what() << "\n";

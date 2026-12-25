@@ -22,6 +22,7 @@ struct Outside {
     std::function<void(const std::string&)> copy;  // to the clipboard
     std::function<void(const std::string&)> show;  // a file or web page, in its usual program
     std::function<void()> quit;
+    std::function<void(const json& connection)> restart;  // the whole program, with another connection
     std::function<bool()> busy = [] { return false; };
 };
 
@@ -35,8 +36,8 @@ class Items;
 
 class App {
   public:
-    App(Outside outside, std::string engine_name, std::string command);
-
+    // `connection` as for Client; `command` is bibterm, with what it needs to reach the same engine.
+    App(Outside outside, json connection, std::string command);
     bool event(const ftxui::Event& event);
     ftxui::Element draw(int width, int height);
 
@@ -59,6 +60,9 @@ class App {
                 std::function<void(const std::string&)> enter,
                 std::function<std::vector<Choice>(const std::string&)> choices = nullptr);
     void open_palette();
+    bool is_local() const { return !connection_.contains("ssh") && !connection_.contains("socket"); }
+    std::vector<Choice> library_commands();  // what concerns the library as a whole
+    void switch_to(const std::string& folder);
     std::vector<Choice> everything(const std::string& typed);  // what the palette shows
     void go_to(const Place& place);                            // the list of items shows it
     const Place& place() const { return place_; }
@@ -78,12 +82,14 @@ class App {
     std::vector<Choice> commands();
     void run_command(const std::string& command);
     void create(const std::string& kind, const json& record);
+    void connect(const json& connection);
     void leave();
     void used(const std::string& name);
     ftxui::Element hints(int width);
 
     Outside outside_;
-    std::string engine_name_, command_;
+    json connection_;
+    std::string command_;
     std::shared_ptr<Collections> collections_;
     std::shared_ptr<Items> items_;
     std::vector<std::shared_ptr<List>> opened_;        // on top of the items

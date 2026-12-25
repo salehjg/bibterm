@@ -10,32 +10,16 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "engine/location.hpp"
 #include "engine/server.hpp"
 #include "rpc/socket.hpp"
 
 using namespace bt;
 
-// The data folder's location is known only outside of it: option, environment, config file, default.
-static fs::path data_folder(const std::string& option) {
-    const fs::path config = user_folder("XDG_CONFIG_HOME", ".config") / "engine.json";
-    const char* variable = std::getenv("BIBTERM_DATA");
-    if (!option.empty()) return fs::absolute(option);
-    if (variable && *variable) return fs::absolute(variable);
-    if (fs::exists(config)) return json::parse(read_file(config)).at("data").get<std::string>();
-    return user_folder("XDG_DATA_HOME", ".local/share");
-}
-
-static bool has_data(const fs::path& folder) {
-    return fs::exists(folder / "bibterm.db") || Journal::exists(folder / "journal");
-}
-
 static void init(const std::string& option) {
-    const fs::path data = data_folder(option), folder = user_folder("XDG_CONFIG_HOME", ".config");
-    if (fs::exists(data) && !fs::is_empty(data) && !has_data(data))
-        throw Error("invalid", data.string() + " already contains something else");
-    Engine engine(data);
-    fs::create_directories(folder);
-    write_file(folder / "engine.json", json{{"data", data.string()}}.dump(2) + "\n");
+    const fs::path data = data_folder(option);
+    if (!has_data(data)) create_data(data);
+    use_data(data);
     std::printf("Data folder: %s\n", data.c_str());
 }
 
@@ -69,9 +53,14 @@ static void serve_client(const std::string& option) {
         if (!has_data(folder) && folder != user_folder("XDG_DATA_HOME", ".local/share"))
             throw Error("not_found", "there is no bibterm data in " + folder.string() +
                                          "; to start there, run: bibterm-engine init --data DIR");
-        return engine.emplace(folder);
+        engine.emplace(folder).folder_is_given = is_given(option);
+        return *engine;
     };
-    serve(channel, opened, [&](Engine& e) { start_work(e, folder); });
+    try {
+        serve(channel, opened, [&](Engine& e) { start_work(e, folder); });
+    } catch (const Error& e) {
+        if (e.code != "unreachable") throw;  // else the client is gone, which is how every connection ends
+    }
 }
 
 // Every client gets an engine process of its own, just as over ssh.

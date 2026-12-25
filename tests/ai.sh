@@ -39,7 +39,7 @@ url=$(head -1 address)
 refused bibterm config set ai_key_file=/etc/key
 bibterm config set ai_url="$url" ai_model=fake "ai_key_file=$HOME/keys/ai" \
     embedding_url="$url" embedding_model=fake 'embedding_key_file=~/keys/ai'
-has "$(bibterm config ls)" '"ai_key_file": "~/keys/ai"'  # another machine has another home folder
+has "$(bibterm config ls)" 'ai_key_file = ~/keys/ai'  # another machine has another home folder
 has "$(bibterm ai status)" "works"
 hasnt "$(bibterm ai status)" "problem"
 ! grep -rqa "my-secret" .local || fail "the key is in the data"

@@ -26,6 +26,7 @@ struct Terminal {
     bool hold = false;  // the slow ones wait
     std::vector<std::string> shown, copied;
     bool ended = false;
+    json restarted;
     std::unique_ptr<App> app;
 
     Terminal() {
@@ -77,10 +78,12 @@ struct Terminal {
         outside.copy = [this](const std::string& text) { copied.push_back(text); };
         outside.show = [this](const std::string& what) { shown.push_back(what); };
         outside.quit = [this] { ended = true; };
+        outside.restart = [this](const json& next) { restarted = next; };
         // Instead of bibterm: writes down what it was asked to do.
         std::ofstream(folder.path / "bibterm")
             << "printf '%s|' \"$@\" >> " + (folder.path / "ran").string() + "\n";
-        app = std::make_unique<App>(std::move(outside), "test", "sh " + (folder.path / "bibterm").string());
+        app =
+            std::make_unique<App>(std::move(outside), connection, "sh " + (folder.path / "bibterm").string());
         finish_jobs();
     }
     void finish_jobs() {
@@ -277,6 +280,71 @@ TEST_CASE("the command palette") {
     CHECK_FALSE(t.ended);
     palette("exit", {kEnter});
     CHECK(t.ended);
+}
+
+TEST_CASE("settings are a list, too") {
+    Terminal t;
+    t.start();
+    auto value = [&](const char* name) {
+        return t.client->call("record.get", {{"kind", "setting"}, {"id", "main"}}).value(name, json());
+    };
+    std::string screen = t.press("", {Event::CtrlP});
+    screen = t.press("preferences", {kEnter});
+    CHECK(has(screen, "Look up new items"));
+    CHECK(has(screen, "Send title, authors or IDs of new PDFs"));  // the details
+    CHECK(value("lookup") == "off");
+    CHECK(has(t.press("", {kEnter}), "Look up new items: changed"));
+    CHECK(value("lookup") == "on");
+    CHECK(has(t.press("d"), "back to the default"));
+    CHECK(value("lookup").is_null());
+    t.press("/passages for", {kEnter, kEnter});
+    CHECK(has(t.press("30", {kEnter}), "Passages for an answer                  30"));
+    CHECK(value("ai_passages") == "30");
+    t.press("/key file", {kEnter});
+    CHECK(t.app->list().rows().size() == 2);
+    t.press("", {kEnter});
+    fs::create_directories(t.folder.path / "home" / "keys");
+    std::ofstream(t.folder.path / "home" / "keys" / "ai") << "secret";
+    t.press("~/ke", {Event::Tab});
+    t.press("", {Event::ArrowDown, kEnter});
+    CHECK(value("ai_key_file") == "~/keys/ai");
+    t.press("/for summaries", {kEnter, kEnter});  // in the editor, which adds a line
+    CHECK(value("prompt_summary").get<std::string>().ends_with("Do not add a heading.\nwritten"));
+    CHECK(has(t.press("a"), "Add: not for settings"));
+    CHECK(has(t.press("q"), "All items"));
+    // The same from the left side.
+    CHECK(has(t.press("/setti", {kEnter, kEnter}), "/19  Settings"));
+}
+
+TEST_CASE("the data folder, and another one") {
+    Terminal t;
+    t.add("First", "A");
+    t.start();
+    std::string screen = t.press("", {Event::CtrlP});
+    screen = t.press("location", {kEnter});
+    CHECK(has(screen, "Data and backups"));
+    CHECK(has(screen, (t.folder.path / "data").filename().string()));
+    CHECK(has(screen, "Items                           1"));
+    CHECK(has(screen, "Last backup                     none yet"));
+    CHECK(has(t.press("", {kEnter}), "this line only shows something"));
+    t.press("/new data", {kEnter, kEnter, Event::CtrlU});
+    for (int i = 0; i < 2; ++i) t.press("", {Event::Backspace});
+    t.press((t.folder.path / "second").string(), {kEnter});
+    CHECK(t.restarted["data"] == (t.folder.path / "second").string());
+    CHECK(fs::exists(t.folder.path / "second" / "bibterm.db"));
+    // Somewhere without a library, nothing happens.
+    t.restarted = nullptr;
+    t.press("/open another", {kEnter, kEnter});
+    CHECK(has(t.press("nowhere", {kEnter}), "there is no bibterm data in"));
+    CHECK(t.restarted.is_null());
+    // The names of machines come from the configuration of ssh.
+    fs::create_directories(t.folder.path / "home" / ".ssh");
+    std::ofstream(t.folder.path / "home" / ".ssh" / "config")
+        << "Host laptop server\n  User me\nhost *.example.org other\n";
+    t.press("/connect", {kEnter, kEnter});
+    screen = t.press("");
+    for (auto name : {"laptop", "server", "other"}) CHECK(has(screen, name));
+    CHECK_FALSE(has(screen, "example.org"));
 }
 
 TEST_CASE("paths are completed") {

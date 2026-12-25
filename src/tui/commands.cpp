@@ -2,6 +2,8 @@
 
 #include "client/display.hpp"
 #include "client/editing.hpp"
+#include "client/library.hpp"
+#include "tui/pages.hpp"
 #include "tui/places.hpp"
 
 namespace bt {
@@ -94,9 +96,103 @@ std::vector<Choice> App::commands() {
             if (!name.empty()) create("library", {{"name", name}});
         });
     });
+    add("Settings", "Everything that can be set, with explanations",
+        "preferences options configuration ocr language model",
+        [this] { open(std::make_shared<Settings>(*this)); });
+    add("Data and backups", "Where the data is, how large it is, and what can be done with it",
+        "location folder directory path size library", [this] { open(data_page(*this)); });
+    for (auto& choice : library_commands()) out.push_back(std::move(choice));
+    add("Test the language model", "And the one for searching by meaning", "ai llm embedding server check",
+        [this] {
+            work_slowly("Testing the language model", [this](Client& client) -> Done {
+                const json status = client.call("ai.status");
+                std::string message;
+                bool good = true;
+                for (auto [kind, name] :
+                     {std::pair{"ai", "Language model"}, {"embedding", "Search by meaning"}}) {
+                    const json& server = status[kind];
+                    const bool works = server.is_object() && server["works"];
+                    good = good && (server.is_null() || works);
+                    message += std::string(message.empty() ? "" : ". ") + name + ": " +
+                               (server.is_null() ? "not set up"
+                                : works          ? "works"
+                                                 : plain(server["problem"]));
+                }
+                return [this, message, good] { say(message, !good); };
+            });
+        });
     add("Status", "Connection, conflicts, and what still has to be done", "state overview",
         command("status"));
     return out;
+}
+
+// Everybody who uses this engine then uses the other folder, too.
+void App::switch_to(const std::string& folder) {
+    work_slowly("Opening " + folder, [this, folder, connection = connection_](Client& client) -> Done {
+        const json next = use_folder(client, connection, folder);
+        return [this, next] { outside_.restart(next); };
+    });
+}
+
+std::vector<Choice> App::library_commands() {
+    const std::string at = is_local() ? "" : " on " + where(connection_);
+    const auto complete = is_local() ? paths : std::function<std::vector<Choice>(const std::string&)>();
+    std::vector<Choice> out;
+    auto add = [&](const std::string& name, const std::string& help, const std::string& also, Done run) {
+        out.push_back({name, help, "", also, "", std::move(run)});
+    };
+    add("Open another data folder", "Another library; this one stays as it is",
+        "switch library location directory", [=, this] {
+            prompt(
+                "Its folder" + at, "~/",
+                [this](const std::string& path) {
+                    if (!path.empty()) switch_to(path);
+                },
+                complete);
+        });
+    add("New data folder", "An empty library in a new folder, and use it from now on",
+        "create library location directory", [=, this] {
+            prompt(
+                "The new folder" + at, "~/",
+                [this](const std::string& path) {
+                    if (path.empty()) return;
+                    work("", [this, path](Client& client) -> Done {
+                        client.call("data.create", {{"path", path}});
+                        return [this, path] { switch_to(path); };
+                    });
+                },
+                complete);
+        });
+    add("Connect to a server", "Use the library of another machine, through ssh", "ssh remote host engine",
+        [this] {
+            prompt(
+                "The machine, as in: ssh HOST", "",
+                [this](const std::string& host) {
+                    if (!host.empty()) connect({{"ssh", host}});
+                },
+                [](const std::string& typed) {
+                    std::vector<Choice> hosts;
+                    for (auto& host : ssh_hosts())
+                        if (host.starts_with(typed)) hosts.push_back({.name = host, .text = host});
+                    return hosts;
+                });
+        });
+    if (!is_local())
+        add("Use this machine", "Its own library, without a connection", "local disconnect",
+            [this] { connect(json::object()); });
+    return out;
+}
+
+// On the terminal, because ssh may ask for a password. Only a connection that works is kept.
+void App::connect(const json& connection) {
+    on_terminal([this, connection] {
+        std::printf("Connecting to %s …\n", where(connection).c_str());
+        std::fflush(stdout);
+        {
+            const Client works(connection);
+        }
+        outside_.restart(connection);
+    });
 }
 
 void App::create(const std::string& kind, const json& record) {
@@ -114,6 +210,7 @@ std::vector<Choice> App::everything(const std::string& typed) {
                            [this, action = b.action] { act(action); }});
     for (auto& choice : commands()) all.push_back(std::move(choice));
     for (auto& row : collections_->all()) {
+        if (row.data.contains("page")) continue;  // these have a name of their own above
         const bool path = row.data.contains("path");
         all.push_back({"Go to " + (path ? plain(row.data["path"]) : row.text), path ? "Collection" : "", "",
                        "collection show", "", [this, id = row.id] {

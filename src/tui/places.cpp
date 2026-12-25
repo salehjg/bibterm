@@ -7,7 +7,7 @@
 #include "client/editing.hpp"
 #include "core/fold.hpp"
 #include "core/versions.hpp"
-
+#include "tui/pages.hpp"
 namespace bt {
 
 using namespace ftxui;
@@ -139,6 +139,8 @@ void Collections::load() {
         add("unsure", "To identify", "is:unsure", "main");
         add("conflict", "Conflicts", "is:conflict", "main");
         add("trash", "Trash", "is:trashed", "main");
+        rows.push_back({"page settings", "Settings", "", {{"page", "settings"}}});
+        rows.push_back({"page data", "Data and backups", "", {{"page", "data"}}});
         for (auto& search : saved)
             add("@" + plain(search["id"]), "@" + plain(search["id"]), "@" + plain(search["id"]), "main");
         return [this, rows] {
@@ -152,6 +154,7 @@ void Collections::moved() {
     const Row* row = current();
     if (!row) return;
     const json& data = row->data;
+    if (data.contains("page")) return;
     if (data.contains("query"))
         app_.go_to({row->text, data["query"], data["library"]});
     else
@@ -166,9 +169,9 @@ void Collections::select(const std::string& id) {
 }
 
 std::string Collections::why_not(Action action) const {
-    if (one_of(action, {Action::into, Action::add})) return "";
+    if (action == Action::add || (action == Action::into && current())) return "";
     if (!one_of(action, {Action::edit, Action::remove})) return "only for items, on the right";
-    return app_.place().collection.empty() ? "only for a collection" : "";
+    return current() && current()->data.contains("path") ? "" : "only for a collection";
 }
 
 bool Collections::act(Action action) {
@@ -181,7 +184,12 @@ bool Collections::act(Action action) {
     };
     switch (action) {
         case Action::into:
-            app_.focus_items();
+            if (const json& data = current()->data; !data.contains("page"))
+                app_.focus_items();
+            else if (data["page"] == "settings")
+                app_.open(std::make_shared<Settings>(app_));
+            else
+                app_.open(data_page(app_));
             return true;
         case Action::add:
             app_.prompt("New collection", place.collection.empty() ? "" : place.name + "/",

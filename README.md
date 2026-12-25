@@ -19,9 +19,11 @@ ctest --test-dir build -j8
 cmake --install build --prefix ~/.local
 ```
 
-To choose where your data is kept, run `bibterm-engine init --data DIR` first. Otherwise it goes to
-`~/.local/share/bibterm`. You can move the folder at any time and run `init` with the new place.
+Your data goes to `~/.local/share/bibterm`. `bibterm data` shows where it is, how large it is and when it was backed up.
+`bibterm data new DIR` starts a library somewhere else, and `bibterm data use DIR` goes back to another one.
 
+`bibterm config ls` explains everything that can be set, and `bibterm config set NAME=VALUE` changes it. In `bibterm-tui`,
+"Settings" and "Data and backups" are at the bottom on the left.
 ## Several devices, one server
 
 Install bibterm on the server too, and choose its data folder there with `bibterm-engine init --data DIR`.

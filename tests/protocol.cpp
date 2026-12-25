@@ -179,6 +179,15 @@ TEST_CASE("a frontend can do everything through the protocol") {
     server.answer = "[\"ui\"]";
     CHECK(gui.call("ai.tags", {{"id", id}}) == json::array({"ui"}));
 
+    // Settings in words, and the data folder. This engine was told its folder, so the client has to remember
+    // another.
+    const json settings = gui.call("setting.list");
+    CHECK(settings[0]["name"] == "lookup");
+    CHECK(settings[0]["value"] == "off");
+    CHECK(gui.call("data.info")["path"] == (folder.path / "data").string());
+    gui.call("data.create", {{"path", (folder.path / "second").string()}});
+    CHECK(gui.call("data.use", {{"path", (folder.path / "second").string()}})["used"] == false);
+
     // Looking after the data.
     CHECK(gui.call("check", {{"repair", false}})["problems"].empty());
     CHECK(gui.call("prune")["contents"].is_number());

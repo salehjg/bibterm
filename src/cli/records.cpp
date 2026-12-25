@@ -128,7 +128,16 @@ void add_record_commands(CLI::App& app) {
 
     group = app.add_subcommand("config", "Settings, stored with your data")->require_subcommand(1);
     group->add_subcommand("ls", "Show them")->callback([] {
-        std::cout << engine().call("record.get", {{"kind", "setting"}, {"id", "main"}}).dump(2) << "\n";
+        const json all = engine().call("setting.list");
+        if (!readable(all)) return;
+        for (auto& s : all) {
+            const bool own = !s["value"].is_null();
+            std::string value = plain(own ? s["value"] : s.value("default", json("")));
+            std::ranges::replace(value, '\n', ' ');
+            if (value.size() > 60) value = value.substr(0, value.find(' ', 50)) + " …";
+            std::cout << bold(plain(s["name"])) << " = " << value
+                      << (own || value.empty() ? "" : "  (default)") << "\n    " << plain(s["help"]) << "\n";
+        }
     });
     c = group->add_subcommand("set", "Change NAME=VALUE...");
     c->add_option("values", values)->required();

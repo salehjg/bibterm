@@ -144,6 +144,27 @@ bibterm add title="Long" citekey=long abstract="$(seq -s " and " 200)" > /dev/nu
 has "$(bibterm show long)" "199 and 200"
 bibterm rm long --forever
 
+step "settings say what they mean"
+out=$(bibterm config ls)
+has "$out" "ocr = off  (default)"
+has "$out" "Languages of scanned pages"
+has "$(bibterm --json config ls)" '"kind": "choice"'
+
+step "the data folder"
+out=$(bibterm data)
+has "$out" "Data folder  "
+has "$out" "Last backup  none yet"
+folder=$(bibterm --json data | sed -n 's/^ *"path": "\(.*\)",*$/\1/p')
+count=$(bibterm --json data | sed -n 's/^ *"items": \([0-9]*\).*/\1/p')
+refused bibterm data new "$folder"
+has "$out" "already contains something"
+refused bibterm data use "$work"
+has "$out" "there is no bibterm data in"
+bibterm data new "$work/a second library" > /dev/null
+has "$(bibterm data)" "Items        0"
+has "$(bibterm data use "$folder")" "Items        $count"
+[ "$(bibterm --json data | sed -n 's/^ *"path": "\(.*\)",*$/\1/p')" = "$folder" ] || fail "not back in the first one"
+
 step "export BibTeX"
 bibterm bib 'waskom2021 OR muller99' -o export.bib
 grep -q '@inproceedings{muller99' export.bib || fail "entry is missing"

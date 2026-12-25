@@ -231,6 +231,9 @@ Every preference is a record in the database, so it is backed up and shared by a
 things stay outside the data folder because they belong to one machine: the data folder's location,
 each client's connection address, and the AI key.
 
+The engine describes each setting: what it means, which kind of value it takes, and its default. So every frontend shows
+the same, and a new setting needs no change in them.
+
 Settings cannot contain absolute paths. The AI key is given as a path under `~/` on the engine's machine, and
 external commands by name. If one is missing on a new machine, only that feature is off and the engine says why.
 
@@ -333,6 +336,7 @@ can do, a GUI can do too.
 | BibTeX in and out, CSL-JSON out | `bibtex.import`, `bibtex.export`, `csl.export` |
 | AI search, questions, summaries and tags, with streamed answers | `ai.search`, `ai.ask`, `ai.summary`, `ai.tags`, `ai.status` |
 | What still waits to be read or looked up | `work.status` |
+| Settings in words; the data folder: where it is, a new one, another one | `setting.list`, `data.info`, `data.create`, `data.use` |
 | Maintenance | `snapshot.get`, `snapshot.restore`, `blob.missing`, `backup.check`, `backup.done`, `backup.status`, `check`, `reindex`, `prune` |
 
 - **Live updates** use the change sequence from section 4. A client asks for changes after the last
@@ -728,6 +732,7 @@ bibterm count tag|type|year|field...    QUERY
 bibterm sync | status                   --clean
 bibterm versions | resolve ITEM FILE    --pick ID | --keep-both | --merge PATH
 bibterm lib | coll | type | saved | config   ls, add, edit, rm
+bibterm data                            use DIR | new DIR
 bibterm bib QUERY -o refs.bib           --csl
 bibterm ai search | ask QUESTION        --in QUERY
 bibterm ai summary | tags ITEM          --save
@@ -777,6 +782,8 @@ list and adds only what is special about it:
 | List | What its own keys do |
 |---|---|
 | Collections, saved searches, trash | Add, rename, remove a collection |
+| Settings | Change, back to the default |
+| Data and backups: folder, size, last backup | What the line with → says |
 | Items | Open, files, note, edit, tags, add, put into, remove, undo, citations, identify |
 | Files of an item | Open, edit a note, attach, remove |
 | Works that cite an item, or that it cites | Add the marked ones here, open the web page |

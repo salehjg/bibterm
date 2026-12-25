@@ -106,11 +106,16 @@ class Engine {
     // Lists old versions of files and contents that nothing refers to, and removes them if `really`.
     json prune(bool really);
 
+    // Everything that can be set: {"name", "title", "help", "kind", "default", "value"}. See settings.cpp.
+    json settings();
+
     json check(bool repair);
     void reindex() { index_.rebuild(); }
 
     FileStore& files() { return files_; }
     fs::path cache() const { return data_ / "cache"; }
+    const fs::path& folder() const { return data_; }
+    bool folder_is_given = false;  // for this process only; see is_given
     Documents& documents() { return documents_; }
     Fetch fetch = http_get;  // tests replace these two
     Post post = http_post;

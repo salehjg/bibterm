@@ -4,15 +4,16 @@
 #include <ftxui/screen/string.hpp>
 
 #include "client/editing.hpp"
+#include "client/library.hpp"
 #include "tui/places.hpp"
 
 namespace bt {
 
 using namespace ftxui;
 
-App::App(Outside outside, std::string engine_name, std::string command)
+App::App(Outside outside, json connection, std::string command)
     : outside_(std::move(outside)),
-      engine_name_(std::move(engine_name)),
+      connection_(std::move(connection)),
       command_(std::move(command)),
       collections_(std::make_shared<Collections>(*this)),
       items_(std::make_shared<Items>(*this)) {
@@ -292,7 +293,7 @@ Element App::draw(int width, int height) {
     const std::string more =
         running_.size() > 1 ? " and " + std::to_string(running_.size() - 1) + " more" : "";
     Element all =
-        vbox({hbox({words(" bibterm ") | inverted | bold, words(" " + engine_name_), filler(),
+        vbox({hbox({words(" bibterm ") | inverted | bold, words(" " + where(connection_)), filler(),
                     words(waiting_ ? std::to_string(waiting_) + " edited files wait for w " : "") |
                         color(Color::Yellow),
                     words(running_.empty() ? "" : running_.front() + " …" + more + " ") | color(Color::Cyan),

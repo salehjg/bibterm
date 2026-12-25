@@ -4,6 +4,7 @@
 
 #include "cli/common.hpp"
 #include "client/backup.hpp"
+#include "client/library.hpp"
 #include "client/migrate.hpp"
 #include "core/versions.hpp"
 
@@ -157,7 +158,55 @@ void migrate(const Migration& from, bool really) {
 
 }  // namespace
 
+static void show_data() {
+    json info = engine().call("data.info");
+    info["backup"] = engine().call("backup.status");
+    if (!readable(info)) return;
+    std::cout << "Machine      " << plain(info["machine"]) << "\nData folder  " << bold(plain(info["path"]))
+              << "\nItems        " << info["items"] << "\nSize         " << amount(info["bytes"]) << ", with "
+              << amount(info["free"]) << " free on that disk\nLast backup  " << last_backup(info["backup"])
+              << "\n";
+}
+
+// A relative path means this machine, so it can only be meant if the engine is here, too.
+static std::string engine_path(const std::string& path) {
+    const json connection = saved_connection();
+    const bool here = !connection.contains("ssh") && !connection.contains("socket");
+    return here && !path.starts_with("~/") ? fs::absolute(path).string() : path;
+}
+
+static void use_data(const std::string& path) {
+    json connection = saved_connection();
+    const json before = connection;
+    if (!data_option.empty()) connection["data"] = data_option;
+    const json next = use_folder(engine(), connection, engine_path(path));
+    if (!data_option.empty())
+        std::cout << "This works with: bibterm --data " << plain(next["data"]) << "\n";
+    else if (next != before)
+        save_connection(next);
+    disconnect();
+    if (data_option.empty()) show_data();
+}
+
 void add_maintenance_commands(CLI::App& app) {
+    static std::string path;
+    auto* data = app.add_subcommand("data", "Where the data is, how large it is, and when it was backed up")
+                     ->require_subcommand(0, 1);
+    data->callback([data] {
+        if (data->get_subcommands().empty()) show_data();
+    });
+    auto* use =
+        data->add_subcommand("use", "Use another data folder from now on; the present one stays as it is");
+    use->add_option("folder", path, "On the machine of the engine")->required();
+    use->callback([] { use_data(path); });
+    auto* fresh =
+        data->add_subcommand("new", "Start an empty library in a new folder, and use it from now on");
+    fresh->add_option("folder", path, "On the machine of the engine")->required();
+    fresh->callback([] {
+        engine().call("data.create", {{"path", engine_path(path)}});
+        use_data(path);
+    });
+
     static std::string folder, snapshot;
     static bool flag, verify, list;
     static size_t keep = 0;

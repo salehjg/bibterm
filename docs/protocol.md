@@ -189,6 +189,10 @@ With `"stream": true`, messages without an ID arrive before the result:
 
 | Method | Parameters | Result |
 |---|---|---|
+| `setting.list` | | What can be set: `name`, `title`, `help`, `kind` (`choice`, `text`, `number`, `file`, `long`), `default`, `value` |
+| `data.info` | | `machine`, `path` of the data folder, its size in `bytes`, what is `free` on that disk, and `items` |
+| `data.create` | `path` | `true`. An empty library in a new folder. It is not used yet |
+| `data.use` | `path` | `used`. From now on, for all clients of this machine. `false` if the client named the folder itself, and so has to name the other one from now on |
 | `work.status` | | How many items wait for `text`, `lookup` and `passages` |
 | `check` | `repair` | `items`, `files`, `problems` and `lost` contents |
 | `reindex` | | `true`. Builds the search index again |

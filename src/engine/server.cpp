@@ -1,5 +1,7 @@
 #include "engine/server.hpp"
 
+#include "engine/location.hpp"
+
 #include <chrono>
 #include <fstream>
 #include <map>
@@ -236,6 +238,24 @@ const std::map<std::string, Handler> kMethods{
     {"ai.ask", [](Request& r) { return r.engine.ask(r.str("question"), r.str("query", ""), live(r)); }},
     {"ai.summary", [](Request& r) { return json(r.engine.summarize(r.str("id"), live(r))); }},
     {"ai.tags", [](Request& r) { return r.engine.suggest_tags(r.str("id")); }},
+    {"setting.list", [](Request& r) { return r.engine.settings(); }},
+    {"data.info",
+     [](Request& r) {
+         json out = describe_data(r.engine.folder());
+         out["items"] = r.engine.search("", "added", 0, 0)["total"];
+         return out;
+     }},
+    {"data.create",
+     [](Request& r) {
+         create_data(full_path(r.str("path")));
+         return json(true);
+     }},
+    {"data.use",
+     [](Request& r) {
+         const fs::path path = full_path(r.str("path"));
+         r.engine.folder_is_given ? require_data(path) : use_data(path);
+         return json{{"path", path.string()}, {"used", !r.engine.folder_is_given}};
+     }},
     {"backup.status", [](Request& r) { return r.engine.backup_status(); }},
     {"prune", [](Request& r) { return r.engine.prune(r.params.value("really", false)); }},
     {"check", [](Request& r) { return r.engine.check(r.params.value("repair", false)); }},
