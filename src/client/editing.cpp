@@ -5,7 +5,10 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <csignal>
+#include <random>
 #include <sstream>
 
 #include "client/display.hpp"
@@ -234,6 +237,25 @@ json changes_in_text(const json& item, const std::string& text) {
 }
 
 // ---------- Other programs ----------
+
+fs::path new_text_file(const std::string& text) {
+    std::mt19937_64 random(
+        static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count()));
+    for (;;) {
+        const fs::path path = "/tmp/bibterm-" + std::to_string(random() % 10'000'000'000) + ".txt";
+        const int fd = open(path.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600);
+        if (fd < 0 && errno == EEXIST) continue;
+        if (fd < 0) fail_errno("cannot create " + path.string());
+        try {
+            write_all(fd, text);
+        } catch (...) {
+            close(fd);
+            throw;
+        }
+        close(fd);
+        return path;
+    }
+}
 
 std::string chosen_editor() {
     for (auto name : {"VISUAL", "EDITOR"})

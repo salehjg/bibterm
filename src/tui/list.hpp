@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include "client/display.hpp"
+#include "tui/box.hpp"
 #include "tui/keys.hpp"
 
 namespace bt {
@@ -41,8 +42,9 @@ class List : public std::enable_shared_from_this<List> {
     virtual std::vector<Action> actions() const = 0;  // what is special here, for the line at the bottom
     virtual void load() = 0;                          // the rows for query_; also after a change elsewhere
     virtual void more() {}                            // the next rows, if they come in parts
-    virtual void rest() {}                            // all of them, to go to the end
-    virtual bool act(Action) { return false; }        // after why_not has found nothing
+    // Loads all of them, and then does this. False if they cannot be loaded at once.
+    virtual bool rest(Done) { return false; }
+    virtual bool act(Action) { return false; }  // after why_not has found nothing
     // Why something cannot be done here and now. Empty if it can.
     virtual std::string why_not(Action) const { return "not in this list"; }
     virtual void moved() {}  // to another row
@@ -58,7 +60,7 @@ class List : public std::enable_shared_from_this<List> {
     const std::string& query() const { return query_; }
     const std::vector<Row>& rows() const { return rows_; }
     const Row* current() const { return cursor_ < rows_.size() ? &rows_[cursor_] : nullptr; }
-    std::vector<Row> chosen() const;  // the marked rows, or else the current one
+    std::vector<Row> chosen() const;  // the marked rows, in this order, or else the current one
     size_t marked() const { return marked_.size(); }
     ftxui::Element draw(bool active, int width);
     int details_from = 0;  // how far the details are scrolled
@@ -66,7 +68,7 @@ class List : public std::enable_shared_from_this<List> {
   protected:
     void show(std::vector<Row> rows, size_t total);   // the cursor stays on its row
     void show_matching(const std::vector<Row>& all);  // for lists that are searched here
-    void unmark(const std::string& id) { marked_.erase(id); }
+    void unmark_all() { marked_.clear(); }
     void move_to(size_t row);
     Order order() const;
     std::string sort_key() const { return (order().descending != reversed_ ? "-" : "") + order().id; }
@@ -77,6 +79,7 @@ class List : public std::enable_shared_from_this<List> {
     size_t total_ = 0;
 
   private:
+    void mark_all();  // or none, if all are marked
     size_t height() const { return static_cast<size_t>(std::max(box_.y_max - box_.y_min + 1, 1)); }
 
     size_t cursor_ = 0, top_ = 0;

@@ -64,6 +64,23 @@ drawn scrolled down before its height was known.
 | 300 PDFs into 3,000 items, without lookups | 5.6 s; again, when all are there: 0.7 s |
 | Services that do not answer | After three files, the rest is added at once and identified later |
 
+## Marking everything, and copying (asked for by the user)
+
+| Check | Result |
+|---|---|
+| `v` on a collection of 450 or 500 items | All are marked. Before, only those that were loaded, 200 at a time |
+| Copy titles, DOIs, paths of PDFs | In the order of the list; the clipboard and the file have the same text; items without one are counted |
+| 490 PDFs | All paths exist; 2.5 s the first time, and at once after that |
+| A PDF that the engine cannot read | The others are copied, and the message names it |
+| Marks after going to another collection | Gone. Before, they stayed without being visible, and actions would have used them |
+
+GNOME's terminals do not support the clipboard sequence, for safety, so `y` did not reach the clipboard there; now it uses
+`wl-copy` as well. Changed copies
+are noticed by the times, size and number of the file, and read only if these differ: otherwise hundreds of PDFs would be
+read after every change in the library.
+
+The tests that depend on how fast the disk is now wait for enough writes.
+
 ## After the command palette
 **Notes could not be written on a machine without `vi`** (reported by the user), if no editor was set: the reason was
 replaced at once by "Nothing was changed". Now `bibterm-tui` asks once which of the installed editors to use and remembers

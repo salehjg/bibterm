@@ -5,7 +5,8 @@
 
 namespace bt {
 
-std::string plain(const json& value);  // a list becomes "a; b"
+std::string plain(const json& value);                      // a list becomes "a; b"
+std::string count_of(size_t n, const std::string& thing);  // "2 items"
 
 // What every list shows of an item or a found work, in this order. Each part has its own colour.
 struct Headline {

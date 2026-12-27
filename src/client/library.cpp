@@ -50,10 +50,6 @@ json restore_into(Client& engine, const json& connection, const std::string& bac
     return result;
 }
 
-static std::string count_of(size_t n, const std::string& thing) {
-    return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
-}
-
 Wipe before_wiping(Client& engine) {
     const json there = engine.call("data.wipe"), info = engine.call("data.info"),
                backup = engine.call("backup.status");

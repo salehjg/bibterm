@@ -30,7 +30,7 @@ class Items : public List {
     std::vector<Action> actions() const override;
     void load() override;
     void more() override;
-    void rest() override;
+    bool rest(Done then) override;
     bool act(Action action) override;
     std::string why_not(Action action) const override;
     ftxui::Elements details() const override;
@@ -42,7 +42,7 @@ class Items : public List {
 
   private:
     json wanted() const;
-    void fetch(size_t from, size_t count, bool to_the_end = false);
+    void fetch(size_t from, size_t count, Done then = nullptr);
     void edit(const json& item);
     void remove();
     void tag(const std::string& tags);

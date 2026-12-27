@@ -99,15 +99,21 @@ asked for, Tab completes it. The same keys work in every list:
 | `j` `k`, arrows, `g` `G`, `^D` `^U` | Move |
 | `l` or Enter, `h` | Go in, go back. An item without files opens its web page |
 | `/` | Search |
-| `Space`, `v` | Mark a line, mark all |
+| `Space`, `v` | Mark a line, mark all or none. From the left side, `v` marks all items of the collection |
 | `a` | Add here: a DOI or file, or the works marked in this list, which also goes back to the items |
 | `c`, `C` | Works that cite this item, or that it cites; the same again on any of these works, as deep as you like |
 | `s` | Sort: by author, title, year, journal and more; the same again reverses |
 | `f` | The files of an item, also to attach some |
 | `o` `n` `e` `t` | Open the file, write a note, edit the fields, change tags |
 | `p` `d` `u` | Put into a collection, remove, undo |
+| `y` | Copy the citation keys |
 | `^P` or `:` | All actions and collections by name, or any `bibterm` command, with `%` for the current item |
 | `?`, `q` | All keys, close |
+
+`Ctrl+P` also has **Copy titles**, **Copy DOIs** and **Copy paths of PDFs**, for all marked items or the current one. What
+you copy goes to the clipboard and into a new file in `/tmp`, one per line; the line at the bottom shows its path. The PDFs
+are fetched to this machine first, as `o` does it; `bibterm sync --clean` removes these copies again. For the clipboard,
+GNOME's terminals need `wl-copy` (package `wl-clipboard`) or, with X11, `xclip` or `xsel`.
 
 ## Reading, annotating and notes
 

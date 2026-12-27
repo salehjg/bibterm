@@ -199,6 +199,9 @@ bool App::act(Action action) {
         case Action::pane:
             on_the_left_ = !on_the_left_;
             return true;
+        case Action::mark_all:  // from the left: all items of this collection
+            on_the_left_ = false;
+            return list().handle(action);
         case Action::help:
             open(std::make_shared<Help>(*this));
             return true;

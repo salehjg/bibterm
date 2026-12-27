@@ -51,6 +51,9 @@ json changes_in_text(const json& item, const std::string& text);
 void run(const std::string& command, const std::string& argument);
 void start(const std::string& command, const std::string& argument);  // does not wait, and hides its output
 
+// A new file in /tmp with this text. A random number makes its name unique.
+fs::path new_text_file(const std::string& text);
+
 // The editor of the user: $VISUAL, $EDITOR, or what was chosen on this machine. Empty if none of these is
 // set.
 std::string chosen_editor();

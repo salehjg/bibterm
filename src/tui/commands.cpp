@@ -71,6 +71,7 @@ std::vector<Choice> App::commands() {
         no_item);
     add("Show BibTeX", "Of this item", "latex cite entry", command("bib 'key:%'"), no_item);
 
+    for (auto& choice : copies()) out.push_back(std::move(choice));
     const std::string query = quoted(items_->full_query());
     add("Export BibTeX", "All items of the present list, into a .bib file", "latex save bibliography",
         asked("Write the .bib file", "~/references.bib", "bib " + query + " -o "));

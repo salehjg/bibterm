@@ -838,6 +838,13 @@ list and adds only what is special about it:
 - **Every list can be sorted.** `s` shows all the ways, and the same one again reverses it. Accents and capitals make no
   difference, and entries without the value come last. OpenAlex cannot sort by author or journal, so the engine does
   it with the 1,000 newest works and says so if there are more.
+- **`v` marks everything in the list**, also what is not loaded yet, and from the left side all items of the collection.
+  Only lists of citing works mark what is loaded, because each hundred is a request to OpenAlex. Marks are forgotten when
+  another collection is shown, so nothing is changed that is not on the screen.
+- **Copying:** citation keys, titles, DOIs and paths of PDFs, in the order of the list. The text goes to the clipboard, by
+  the sequence OSC 52 and, on a desktop, by `wl-copy`, `xclip` or `xsel`, and into a new file `/tmp/bibterm-NUMBER.txt` that
+  only the user can read. A path is that of the copy on this machine, because the engine may be elsewhere and its own files
+  must not be changed. More than 100 MB are fetched only if the user agrees.
 - **An item without files opens its web page**, by DOI, arXiv ID or address. `f` always shows its files, to attach some.
 - **It never waits for the engine.** Requests run beside it, and a newer search replaces one that has not started.
   What asks services on the internet has a connection of its own, and the top line shows it until it is done.

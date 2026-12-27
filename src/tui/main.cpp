@@ -95,6 +95,14 @@ void copy_to_clipboard(const std::string& text) {
         for (size_t j = 0; j < 4; ++j) out += i + j <= text.size() ? digits[bits >> (18 - 6 * j) & 63] : '=';
     }
     std::cout << "\033]52;c;" << out << "\a" << std::flush;
+    // Others, such as those of GNOME, ignore it. On a desktop, one of these programs does the same.
+    FILE* program = popen(
+        "{ if [ -n \"$WAYLAND_DISPLAY\" ]; then wl-copy; elif [ -n \"$DISPLAY\" ]; then "
+        "xclip -selection clipboard || xsel --clipboard --input; fi; } >/dev/null 2>&1",
+        "w");
+    if (!program) return;
+    std::fwrite(text.data(), 1, text.size(), program);
+    pclose(program);
 }
 
 }  // namespace

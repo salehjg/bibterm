@@ -60,7 +60,9 @@ class App {
     // first.
     void edit_file(const std::string& path, std::function<void(bool worked)> then);
     void ask_for_editor(Done then);
-    void copy(const std::string& text) { outside_.copy(text); }
+    // To the clipboard and into a new file in /tmp, and says so. `thing` is what one of them is.
+    void copy(const std::vector<std::string>& all, const std::string& thing,
+              const std::string& between = "\n", const std::string& remark = "", bool problem = false);
     void show(const std::string& what) { outside_.show(what); }
     void say(const std::string& message, bool problem = false);
     void ask(const std::string& question, Done yes);
@@ -95,6 +97,8 @@ class App {
     bool act(Action action);
     std::string why_not(Action action);
     std::vector<Choice> commands();
+    std::vector<Choice> copies();
+    void copy_paths(const std::vector<Row>& items);  // of their PDFs, which are fetched first
     void run_command(const std::string& command);
     void create(const std::string& kind, const json& record);
     struct Adding;

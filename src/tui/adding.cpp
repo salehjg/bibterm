@@ -15,10 +15,6 @@ struct App::Adding {
     bool stopped = false;
 };
 
-static std::string count_of(size_t n, const std::string& thing) {
-    return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
-}
-
 void App::add_folder(const fs::path& folder, const json& defaults, const std::string& place) {
     if (!adding_.expired()) return say("Another folder is still being added", true);
     work_slowly("Looking into " + folder.string(), [this, folder, defaults, place](Client&) -> Done {

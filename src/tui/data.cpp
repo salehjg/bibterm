@@ -3,6 +3,7 @@
 
 #include <chrono>
 
+#include "client/display.hpp"
 #include "client/editing.hpp"
 #include "client/library.hpp"
 #include "tui/pages.hpp"
@@ -10,10 +11,6 @@
 namespace bt {
 
 using Lines = Page::Lines;
-
-static std::string count_of(size_t n, const std::string& thing) {
-    return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
-}
 
 static std::shared_ptr<List> result_page(App& app, const std::string& title, const Lines& lines) {
     return std::make_shared<Page>(app, title, [lines](Client&) { return lines; });

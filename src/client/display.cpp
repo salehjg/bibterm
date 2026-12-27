@@ -13,6 +13,10 @@ std::string plain(const json& value) {
     return out;
 }
 
+std::string count_of(size_t n, const std::string& thing) {
+    return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
+}
+
 Headline headline(const json& record) {
     const json& fields = record["fields"];
     auto field = [&](const char* name) { return plain(fields.value(name, json())); };

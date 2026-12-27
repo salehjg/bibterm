@@ -20,10 +20,6 @@ static bool one_of(Action action, std::initializer_list<Action> all) {
     return std::ranges::find(all, action) != all.end();
 }
 
-static std::string count_of(size_t n, const std::string& thing) {
-    return std::to_string(n) + " " + thing + (n == 1 ? "" : "s");
-}
-
 static std::string beginning(const std::string& text) {
     size_t end = std::min<size_t>(text.size(), 40);
     while (end < text.size() && (text[end] & 0xC0) == 0x80) --end;  // not in the middle of a character
@@ -243,6 +239,7 @@ std::vector<Action> Items::actions() const {
 void Items::restart() {
     query_.clear();
     rows_.clear();
+    unmark_all();  // nobody should change what is no longer on the screen
     load();
 }
 
@@ -257,11 +254,11 @@ json Items::wanted() const {
     return {{"query", place + (query_.empty() ? "" : " (" + query_ + ")")}, {"sort", sort_key()}};
 }
 
-void Items::fetch(size_t from, size_t count, bool to_the_end) {
+void Items::fetch(size_t from, size_t count, Done then) {
     json request = wanted();
     request["offset"] = from;
     request["limit"] = count;
-    app_.work("items", [this, request, from, to_the_end](Client& client) -> Done {
+    app_.work("items", [this, request, from, then](Client& client) -> Done {
         const json found = client.call("item.search", request);
         std::vector<Row> rows;
         for (auto& item : found["items"]) {
@@ -273,21 +270,24 @@ void Items::fetch(size_t from, size_t count, bool to_the_end) {
             rows.push_back(
                 {item["id"], one_line(item) + " " + plain(item["citekey"]), note, item, headline(item)});
         }
-        return [this, request, from, to_the_end, rows, total = found["total"].get<size_t>()] {
+        return [this, request, from, then, rows, total = found["total"].get<size_t>()] {
             const json now = wanted();
             if (now["query"] != request["query"] || now["sort"] != request["sort"] || from > rows_.size())
                 return;  // the user is somewhere else already
             std::vector<Row> all(rows_.begin(), rows_.begin() + static_cast<long>(from));
             all.insert(all.end(), rows.begin(), rows.end());
             show(all, total);
-            if (to_the_end) move_to(rows_.size());
+            if (then) then();
         };
     });
 }
 
 void Items::load() { fetch(0, std::max(rows_.size(), kPage)); }
 void Items::more() { fetch(rows_.size(), kPage); }
-void Items::rest() { fetch(rows_.size(), total_ - rows_.size(), true); }
+bool Items::rest(Done then) {
+    fetch(rows_.size(), total_ - rows_.size(), std::move(then));
+    return true;
+}
 
 Elements Items::details() const {
     if (!current()) return {words("")};
@@ -460,10 +460,9 @@ bool Items::act(Action action) {
                         [this](const std::string& tags) { tag(tags); });
             return true;
         case Action::copy: {
-            std::string keys;
-            for (auto& row : chosen()) keys += (keys.empty() ? "" : ",") + plain(row.data["citekey"]);
-            app_.copy(keys);
-            app_.say("Copied " + keys);
+            std::vector<std::string> keys;
+            for (auto& row : chosen()) keys.push_back(plain(row.data["citekey"]));
+            app_.copy(keys, "citation key", ",");
             return true;
         }
         case Action::undo:
@@ -730,10 +729,9 @@ bool Works::act(Action action) {
             app_.say(page.empty() ? "It has no web page" : "Opened " + page);
             return true;
         case Action::copy: {
-            std::string ids;
-            for (auto& row : chosen()) ids += (ids.empty() ? "" : " ") + row.id;
-            app_.copy(ids);
-            app_.say("Copied " + ids);
+            std::vector<std::string> ids;
+            for (auto& row : chosen()) ids.push_back(row.id);
+            app_.copy(ids, "ID", " ");
             return true;
         }
         default:

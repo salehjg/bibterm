@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <ftxui/screen/string.hpp>
 
+#include "tui/app.hpp"
+
 namespace bt {
 
 using namespace ftxui;
@@ -41,7 +43,7 @@ bool List::handle(Action action) {
             break;
         case Action::bottom:
             move_to(rows_.size());
-            if (rows_.size() < total_) rest();
+            if (rows_.size() < total_) rest([this] { move_to(rows_.size()); });
             break;
         case Action::details_down:
             details_from += 3;
@@ -59,10 +61,11 @@ bool List::handle(Action action) {
             }
             break;
         case Action::mark_all:
-            if (std::ranges::all_of(rows_, [&](auto& row) { return marked_.contains(row.id); }))
-                for (auto& row : rows_) marked_.erase(row.id);
-            else
-                for (auto& row : rows_) marked_.emplace(row.id, row);
+            if (rows_.size() < total_ && rest([this] { mark_all(); })) break;
+            mark_all();
+            if (rows_.size() < total_)
+                app_.say("Only the " + std::to_string(rows_.size()) + " that are loaded, of " +
+                         std::to_string(total_) + "; G loads more");
             break;
         case Action::clear:
             if (!marked_.empty())
@@ -76,6 +79,13 @@ bool List::handle(Action action) {
             return act(action);
     }
     return true;
+}
+
+void List::mark_all() {
+    if (std::ranges::all_of(rows_, [&](auto& row) { return marked_.contains(row.id); }))
+        for (auto& row : rows_) marked_.erase(row.id);
+    else
+        for (auto& row : rows_) marked_.emplace(row.id, row);
 }
 
 void List::search(const std::string& query) {
@@ -105,7 +115,11 @@ void List::sort_by(const std::string& id) {
 
 std::vector<Row> List::chosen() const {
     std::vector<Row> out;
-    for (auto& [id, row] : marked_) out.push_back(row);
+    std::map<std::string, const Row*> hidden;  // by a search
+    for (auto& [id, row] : marked_) hidden[id] = &row;
+    for (auto& row : rows_)
+        if (hidden.erase(row.id)) out.push_back(row);
+    for (auto& [id, row] : hidden) out.push_back(*row);
     if (out.empty() && current()) out.push_back(*current());
     return out;
 }

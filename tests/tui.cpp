@@ -6,7 +6,9 @@
 #include <deque>
 #include <fstream>
 #include <ftxui/screen/screen.hpp>
+#include <regex>
 
+#include "client/workspace.hpp"
 #include "fake_server.hpp"
 #include "helpers.hpp"
 #include "tui/app.hpp"
@@ -25,6 +27,7 @@ struct Terminal {
     std::deque<Job> slow_jobs;
     bool hold = false;  // the slow ones wait
     std::vector<std::string> shown, copied, progress;
+    std::set<std::string> texts;  // files in /tmp with what was copied
     bool ended = false;
     json restarted;
     std::unique_ptr<App> app;
@@ -50,6 +53,7 @@ struct Terminal {
                             {{"path", "/openalex_url"}, {"new", server.openalex()}}}));
     }
     ~Terminal() {
+        for (auto& file : texts) fs::remove(file);
         app.reset();
         client.reset();
         setenv("HOME", old_home.c_str(), 1);
@@ -112,7 +116,19 @@ struct Terminal {
             app->event(event);
             finish_jobs();
         }
-        return screen();
+        const std::string now = screen();
+        if (const std::string file = text_file(now); !file.empty()) texts.insert(file);
+        return now;
+    }
+    // The file that the line at the bottom names.
+    static std::string text_file(const std::string& screen) {
+        static const std::regex name("/tmp/bibterm-[0-9]+\\.txt");
+        std::smatch found;
+        return std::regex_search(screen, found, name) ? found.str() : "";
+    }
+    std::string choose(const std::string& name) {  // in the palette
+        press("", {Event::CtrlP});
+        return press(name, {Event::Return});
     }
     std::string screen(int width = 120, int height = 36) {
         auto screen = ftxui::Screen::Create(ftxui::Dimension::Fixed(width), ftxui::Dimension::Fixed(height));
@@ -209,6 +225,11 @@ TEST_CASE("everything can be found by its name") {
                                {"gpu", "Go to HPC/GPU"},
                                {"exit", "Quit bibterm"},
                                {"question", "Ask a question"},
+                               {"select all", "Mark all lines"},
+                               {"copy ti", "Copy titles"},
+                               {"copy doi", "Copy DOIs"},
+                               {"copy pdf", "Copy paths of PDFs"},
+                               {"copy paths", "Copy paths of PDFs"},
                                {"attach", "Files and notes"}})
         CHECK_MESSAGE(t.app->everything(typed)[0].name == name, typed);
 }
@@ -696,15 +717,24 @@ TEST_CASE("the same keys work in every list") {
         t.press("g ");
         CHECK(list.marked() == 1);
         CHECK(list.current()->id == list.rows()[1].id);  // it goes on to the next line
-        t.press("v");
-        CHECK(list.marked() == list.rows().size());
-        t.press("v");
-        CHECK(list.marked() == 0);
-        t.press("v/" + word, {kEnter});
+        if (!keys.empty()) {                             // from the collections, this marks the items
+            t.press("v");
+            CHECK(list.marked() == list.rows().size());
+            t.press("v");
+            CHECK(list.marked() == 0);
+            t.press("v");
+        } else {
+            t.press("kv");
+            CHECK(&t.app->list() != &list);
+            CHECK(t.app->list().marked() == 5);
+            t.press("vh");
+            CHECK(&t.app->list() == &list);
+        }
+        t.press("/" + word, {kEnter});
         CHECK(list.query() == word);
         CHECK(list.rows().size() == found);
         const size_t marked = list.marked();
-        CHECK(marked >= found);  // those that are not found stay marked
+        CHECK(marked >= (keys.empty() ? 1 : found));  // those that are not found stay marked
         t.press("", {kEscape});
         CHECK(list.marked() == 0);
         CHECK(list.query() == word);
@@ -1017,6 +1047,170 @@ TEST_CASE("long lists come in parts") {
     CHECK(has(t.press("G"), "450/450"));
     CHECK(t.app->list().rows().size() == 450);
     CHECK(has(t.press("g"), "1/450"));
+}
+
+TEST_CASE("all items of a collection are marked and copied") {
+    Terminal t;
+    std::string bibliography;
+    for (int i = 100; i < 550; ++i)
+        bibliography += "@book{k" + std::to_string(i) + ", title={Number " + std::to_string(i) + "}" +
+                        (i < 547 ? ", doi={10.1000/" + std::to_string(i) + "}" : "") + "}\n";
+    const json big = t.client->call("collection.find", {{"path", "Big"}, {"create", true}});
+    t.client->call("bibtex.import", {{"text", bibliography}, {"defaults", {{"collections", {big["id"]}}}}});
+    t.add("Alone", "Small", {{"doi", "10.1000/cited"}});
+    t.start();
+
+    // From the left, and also what is not loaded yet.
+    CHECK(has(t.press("jv"), "● 450  Big"));
+    CHECK(t.app->list().rows().size() == 450);
+    CHECK(t.app->list().marked() == 450);
+    t.press("v");
+    CHECK(t.app->list().marked() == 0);
+    t.press("s/title", {kEnter, kEnter});
+    CHECK(t.app->list().rows().size() == 200);
+    t.press("v");
+    CHECK(t.app->list().marked() == 450);
+
+    // In the order of the list, and the same into the file.
+    std::string screen = t.choose("copy titles");
+    CHECK(has(screen, "Copied 450 titles, also to /tmp/bibterm-"));
+    std::string expected;
+    for (int i = 100; i < 550; ++i) expected += (i > 100 ? "\nNumber " : "Number ") + std::to_string(i);
+    REQUIRE(t.copied.size() == 1);
+    CHECK(t.copied[0] == expected);
+    const std::string file = Terminal::text_file(screen);
+    CHECK(read_file(file) == expected + "\n");
+    CHECK((fs::status(file).permissions() & fs::perms::mask) == fs::perms(0600));
+    screen = t.choose("copy dois");
+    CHECK(has(screen, "Copied 447 DOIs (3 have none), also to /tmp/bibterm-"));
+    CHECK(Terminal::text_file(screen) != file);
+    CHECK(t.copied[1].starts_with("10.1000/100\n10.1000/101\n"));
+    CHECK(has(t.press("y"), "Copied 450 citation keys, also to /tmp/bibterm-"));
+    CHECK(t.copied[2].starts_with("k100,k101,"));
+    CHECK(has(t.choose("copy pdf"), "There is no PDF here"));
+
+    // Only what a search finds.
+    t.press("", {kEscape});
+    t.press("/title:number 54*", {kEnter});
+    const size_t found = t.app->list().rows().size();
+    CHECK(found < 450);
+    t.press("v");
+    CHECK(t.app->list().marked() == found);
+    // Nothing stays marked in another collection. There, it is about the current line.
+    CHECK(has(t.press("hjl"), "1/1  Small"));
+    CHECK(t.app->list().marked() == 0);
+    CHECK(has(t.choose("copy dois"), "Copied 10.1000/cited, also to /tmp/bibterm-"));
+    CHECK(t.copied.size() == 4);
+    CHECK(t.texts.size() == 4);
+
+    // Works that are not in the library. Each hundred of them is a request, so these are not all loaded.
+    t.press("c");
+    const size_t loaded = t.app->list().rows().size();
+    CHECK(has(t.press("v"), "Only the " + std::to_string(loaded) + " that are loaded, of 250; G loads more"));
+    CHECK(has(t.choose("copy titles"), "Copied " + std::to_string(loaded) + " titles"));
+    CHECK(has(t.choose("copy pdf"), "only for items in your library"));
+    t.press("", {kEscape});
+    CHECK(t.copied.size() == 5);
+}
+
+TEST_CASE("paths of PDFs are copied, and the files are there") {
+    Terminal t;
+    auto attach = [&](const json& item, const std::string& name, const std::string& content,
+                      uintmax_t size = 0) {
+        const fs::path file = t.folder.path / "upload";
+        std::ofstream(file) << content;
+        if (size) fs::resize_file(file, size);
+        const std::string hash = t.client->upload(file);
+        t.client->call("file.add", {{"item", item["id"]},
+                                    {"file", {{"hash", hash}, {"name", name}, {"role", "attachment"}}}});
+        return hash;
+    };
+    auto lines = [](const std::string& s) {
+        std::vector<std::string> out;
+        std::istringstream in(s);
+        for (std::string line; std::getline(in, line);) out.push_back(line);
+        return out;
+    };
+    const json one = t.add("One", "A"), two = t.add("Two", "A");
+    t.add("Three", "A");
+    attach(one, "first.pdf", "1");
+    attach(one, "notes.txt", "no");
+    attach(one, "SECOND.PDF", "2");
+    const std::string lost = attach(two, "third.pdf", "3");
+    t.start();
+    t.press("jls/title", {kEnter, kEnter});
+    CHECK(has(t.press("v"), "● 3"));
+    CHECK(has(t.choose("copy pdf"), "Copied 3 PDF paths (1 has none), also to /tmp/bibterm-"));
+    CHECK(t.progress.size() == 3);
+    REQUIRE(t.copied.size() == 1);
+    const auto paths = lines(t.copied[0]);
+    REQUIRE(paths.size() == 3);
+    for (size_t i = 0; i < 3; ++i) {
+        CHECK(fs::path(paths[i]).is_absolute());
+        CHECK(read_file(paths[i]) == std::to_string(i + 1));
+    }
+    CHECK(paths[1].ends_with("/SECOND.PDF"));
+
+    // They are not fetched again, and one that was changed here stays as it is.
+    std::ofstream(paths[0]) << "changed";
+    CHECK(has(t.choose("copy pdf"), "Copied 3 PDF paths"));
+    CHECK(t.progress.size() == 3);
+    CHECK(t.copied[1] == t.copied[0]);
+    CHECK(read_file(paths[0]) == "changed");
+
+    // One that cannot be read does not keep the others back.
+    fs::remove_all(fs::path(paths[2]).parent_path());
+    fs::remove(t.folder.path / "data" / "files" / lost.substr(0, 2) / lost);
+    CHECK(has(t.choose("copy pdf"), "Copied 2 PDF paths (1 has none); not third.pdf: "));
+    CHECK(lines(t.copied[2]).size() == 2);
+
+    // Much data is fetched only if the user agrees.
+    attach(t.add("Four", "B"), "large.pdf", "4", 100'000'001);
+    t.app->changed();
+    t.finish_jobs();
+    t.press("hjl");
+    CHECK(has(t.choose("copy pdf"), "Fetch 1 PDF (100 MB) to this computer first? y/n"));
+    t.press("n");
+    CHECK(t.copied.size() == 3);
+    t.choose("copy pdf");
+    CHECK(has(t.press("y"), "/tmp/bibterm-"));
+    REQUIRE(t.copied.size() == 4);
+    CHECK(fs::file_size(t.copied[3]) == 100'000'001);
+    // The engine still reads the large one, and would leave something in this folder.
+    while (!Engine(t.folder.path / "data").work()) continue;
+}
+
+TEST_CASE("changes of a copy are noticed without reading all files") {
+    Terminal t;
+    const json item = t.add("One", "A");
+    std::ofstream(t.folder.path / "upload") << "before";
+    t.client->call(
+        "file.add",
+        {{"item", item["id"]},
+         {"file",
+          {{"hash", t.client->upload(t.folder.path / "upload")}, {"name", "a.pdf"}, {"role", "main"}}}});
+    const json now = t.client->call("record.get", {{"kind", "item"}, {"id", item["id"]}});
+    Workspace workspace;
+    CHECK_FALSE(workspace.has(*t.client, now, now["files"][0]));
+    json copy = workspace.open(*t.client, now, now["files"][0]);
+    const fs::path path = workspace.path(copy);
+    CHECK(workspace.has(*t.client, now, now["files"][0]));
+    CHECK_FALSE(workspace.changed(copy));
+    // The same size and the same time as before.
+    const auto time = fs::last_write_time(path);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::ofstream(path) << "behind";
+    fs::last_write_time(path, time);
+    CHECK(workspace.changed(copy));
+    CHECK_FALSE(workspace.upload(*t.client, copy));
+    CHECK_FALSE(workspace.changed(copy));
+    // The same content, but written again.
+    std::ofstream(path) << "behind";
+    CHECK_FALSE(workspace.changed(copy));
+    copy.erase("stamp");  // as in older versions
+    CHECK_FALSE(workspace.changed(copy));
+    std::ofstream(path) << "after";
+    CHECK(workspace.changed(copy));
 }
 
 TEST_CASE("the screen survives mistakes, changes by others and a lost connection") {
