@@ -623,7 +623,8 @@ TEST_CASE("killed writers lose nothing that was confirmed") {
         Engine e(folder);
     }
     size_t confirmed = 0;
-    for (int round = 0; round < 12; ++round) {
+    // On a slow disk, few writes are confirmed in each round.
+    for (int round = 0; round < 12 || (confirmed <= 50 && round < 60); ++round) {
         std::vector<pid_t> children;
         int pipes[2];
         REQUIRE(pipe(pipes) == 0);
@@ -637,7 +638,7 @@ TEST_CASE("killed writers lose nothing that was confirmed") {
                     if (write(pipes[1], key.data(), 16) != 16) _exit(1);
                 }
             }));
-        usleep(static_cast<useconds_t>(60000 + round * 17000));
+        usleep(static_cast<useconds_t>(60000 + round % 12 * 17000));
         for (pid_t child : children) kill(child, SIGKILL);
         for (pid_t child : children) waitpid(child, nullptr, 0);
         close(pipes[1]);

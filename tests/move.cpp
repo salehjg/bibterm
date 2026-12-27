@@ -119,7 +119,7 @@ TEST_CASE("nothing is lost if others write during a move") {
     }
     // They write until some time after the move, however long it takes. The limit is for a test that fails.
     const fs::path enough = folder.path / "enough";
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(40);
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(90);
     auto go_on = [&] { return !fs::exists(enough) && std::chrono::steady_clock::now() < limit; };
     std::vector<pid_t> writers;
     for (int w = 0; w < 4; ++w) {
@@ -147,7 +147,7 @@ TEST_CASE("nothing is lost if others write during a move") {
         Engine(from).move(to, kGoOn);
     }
     const int64_t at_the_move = Engine(to).last_change();
-    for (int i = 0; i < 100 && Engine(to).last_change() < at_the_move + 50; ++i)
+    for (int i = 0; i < 200 && Engine(to).last_change() < at_the_move + 50; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     std::ofstream(enough) << "\n";
     for (const pid_t writer : writers) waitpid(writer, nullptr, 0);

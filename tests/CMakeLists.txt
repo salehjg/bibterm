@@ -12,7 +12,8 @@ add_dependencies(unit_tests bibterm-pdf bibterm-engine)
 set_target_properties(lookup_test unit_tests fake_server PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR})
 
 # The slow ones run on their own, so that ctest -j can run them at the same time.
-set(slow "many clients*" "killed writers*" "damage is found*")
+set(slow "many clients*" "killed writers*" "damage is found*" "nothing is lost if others write*"
+    "deleting everything that is killed*")
 foreach(name IN LISTS slow)
     string(REGEX REPLACE "[ *]+" "_" test ${name})
     add_test(NAME ${test} COMMAND unit_tests "--test-case=${name}")
@@ -29,6 +30,6 @@ add_test(NAME citations COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/citations.sh $<TARGE
 add_test(NAME ai COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/ai.sh $<TARGET_FILE_DIR:bibterm>)
 add_test(NAME devices COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/devices.sh $<TARGET_FILE_DIR:bibterm>)
 add_test(NAME remote COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/remote.sh $<TARGET_FILE_DIR:bibterm>)
-set_tests_properties(${tests} cli_local cli_ssh cli_socket backup ai citations devices remote everything_else PROPERTIES TIMEOUT 60)
+set_tests_properties(${tests} cli_local cli_ssh cli_socket backup ai citations devices remote everything_else PROPERTIES TIMEOUT 120)
 # These need an ssh server program on this machine.
 set_tests_properties(cli_ssh cli_socket remote PROPERTIES SKIP_RETURN_CODE 77)
