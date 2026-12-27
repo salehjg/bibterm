@@ -45,9 +45,21 @@ void Engine::remove_unfinished() {
     fs::remove(data_ / kNote);
 }
 
-void Engine::adopt_changes(Engine& from) {
-    for (auto changes = from.db_.changes(db_.last_change(), 1000); !changes.empty();
-         changes = from.db_.changes(db_.last_change(), 1000)) {
+// Others may write as fast as this copies, so it does not wait for a moment without changes: it stops as soon
+// as it no longer gets closer, and leaves the rest to the last step.
+void Engine::follow(Engine& from) {
+    for (int64_t before = INT64_MAX;;) {
+        const int64_t behind = from.last_change() - last_change();
+        if (behind == 0 || behind >= before) return;
+        before = behind;
+        adopt_changes(from, from.last_change());
+    }
+}
+
+void Engine::adopt_changes(Engine& from, int64_t until) {
+    while (db_.last_change() < until) {
+        const auto changes = from.db_.changes(db_.last_change(), 1000);
+        if (changes.empty()) break;
         for (auto& change : changes) {
             const json record = json::parse(change.record);
             if (change.kind == "item" && record.is_object())
@@ -104,7 +116,7 @@ json Engine::move(const fs::path& target, const Progress& progress) {
         fs::remove(database);
         if (fs::exists(data_ / "last-backup.json"))
             fs::copy_file(data_ / "last-backup.json", partial / "last-backup.json");
-        copy->adopt_changes(*this);
+        copy->follow(*this);
 
         const json found = copy->check(false);  // reads everything again
         for (auto& lost : found["lost"])        // what was lost before the move does not count
@@ -118,8 +130,9 @@ json Engine::move(const fs::path& target, const Progress& progress) {
                   {"files", found["files"]},
                   {"lost", found["lost"].size()}};
 
+        copy->follow(*this);
         Transaction others_wait(db_.sql);
-        copy->adopt_changes(*this);
+        copy->adopt_changes(*this, last_change());
         if (copy->last_change() != last_change())
             throw Error("failed", "the copy is not complete; try again");
         copy.reset();

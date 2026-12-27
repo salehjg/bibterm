@@ -81,6 +81,10 @@ read after every change in the library.
 
 The tests that depend on how fast the disk is now wait for enough writes.
 
+**Moving the data never ended while others wrote without a pause**, if the disk was slow: it waited for a moment without
+changes. Nothing was lost. Now it stops waiting when it no longer gets closer, and adds the rest in the last step, which
+keeps the others waiting. With four programs that write all the time: 8 s instead of 35 s.
+
 ## After the command palette
 **Notes could not be written on a machine without `vi`** (reported by the user), if no editor was set: the reason was
 replaced at once by "Nothing was changed". Now `bibterm-tui` asks once which of the installed editors to use and remembers

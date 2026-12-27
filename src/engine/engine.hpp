@@ -180,7 +180,8 @@ class Engine {
     void catch_up();
     bool has_unfinished() const;  // a move that was killed has left a folder
     void remove_unfinished();
-    void adopt_changes(Engine& from);  // those that are newer than what is here
+    void adopt_changes(Engine& from, int64_t until);  // those that are newer than what is here
+    void follow(Engine& from);                        // while others go on writing there
     void finish_move(const fs::path& partial, const fs::path& target);
     void add_defaults();
     void set_identity(const std::string& identity);
